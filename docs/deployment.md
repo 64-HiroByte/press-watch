@@ -18,7 +18,7 @@
 | Railway Web | 画面を生成する。外部からの入口とし、APIを内部ネットワークで呼ぶ |
 | Railway API | 入力検証・検索・DB読取りを行う。公開ドメイン・TCP Proxyを設けない |
 | Supabase | 記事・固定カテゴリ・分類結果をPostgreSQLで保持する。WebへDB資格情報を渡さない |
-| 取得ジョブ（未配置） | 既存Pythonコマンドで取得・分類・保存する。APIとは別の書込み用資格情報を使う |
+| Railway `fetch-job` | [定期取得ジョブ](#定期取得ジョブ)として差分取得・分類・保存を行う。APIとは別の書込み用資格情報を使う |
 
 Web・APIの配置先には、既存のNext.jsとPython APIをコンテナで動かせ、管理先をまとめられるRailwayを選んだ。
 DBは採用済みのSupabase PostgreSQLを継続利用する。
@@ -41,9 +41,25 @@ Web・API・取得ジョブを含むRailwayプロジェクト全体の利用実�
 
 費用上限を使う場合は、通知と停止を区別し、対象料金、他サービスへの影響、停止精度、再開条件を確認する。
 停止を解約や請求総額の保証とは扱わず、最低料金・対象外料金・Supabaseの費用も確認する。
-Supabaseの休止条件と、再開時のDB接続確認は[後続のDB運用準備](#db運用と後続の取得ジョブ)に含める。
+Supabaseの休止条件と、再開時のDB接続確認は[DBの運用手順](#db運用と復旧)を参照する。
 
 [Railway料金](https://docs.railway.com/pricing/plans)、[Trial](https://docs.railway.com/pricing/free-trial)、[費用管理](https://docs.railway.com/pricing/cost-control)、[見積もり方法](https://docs.railway.com/pricing/faqs)、[Supabase料金](https://supabase.com/pricing)を参照する。
+
+### Railwayの料金と利用上限
+
+Railway Hobbyを利用する。
+月額は税別5 USDからで、同額のリソース利用枠が含まれる。
+利用枠を超えた分は追加で請求される。
+
+Workspace全体のCompute使用額にはCPU・メモリ・ストレージ・外向き通信が含まれる。
+メール通知は7 USD、Compute Hard limitは10 USDに設定している。
+停止上限に達すると、同じWorkspaceのWeb・API・`fetch-job`を含むワークロードが停止する。
+Compute Hard limitを設定する場合の最小値は税別10 USDである。
+税込10 USDを予算の上限とする場合、消費税10%では税別約9.09 USDに相当するため、通知後に使用額の増加を確認し、その額に達する前に対応を判断する。
+Railway AgentはRailwayのAI機能で、利用額と上限はComputeと別に管理される。
+PressWatchのWeb・API・定期取得はRailway Agentを使わない。
+
+[Railwayの費用管理](https://docs.railway.com/pricing/cost-control)、[請求内訳の見方](https://docs.railway.com/pricing/understanding-your-bill)、[利用上限の設定範囲](https://docs.railway.com/cli/usage#set-workspace-compute-limits)を参照する。
 
 ## 公開時の保護とSupabase接続
 
@@ -421,9 +437,8 @@ DB障害時は追加の書込みを止め、現況・バックアップ・ロー
 
 ## Railway設定のファイル管理
 
-IaCは既存のWeb・API設定を取り込み、理解・再利用できる形にするために使う。
-設定本体は`.railway/railway.ts`で管理し、既存のWeb・APIの設定を取り込んでいる。
-環境変数は秘密値・通常値ともに`preserve()`で既存値を保持し、値そのものはファイルへ保存していない。
+`.railway/railway.ts`でWeb・API・取得ジョブの設定を管理する。
+環境固有の変数は`preserve()`で既存値を保持し、取得ジョブの実行ターゲットなど、共有する設定値はファイルに記載する。
 適用・再配置・CIからの自動適用は、この段階の対象外とする。
 
 ### ローカルの準備
@@ -471,19 +486,21 @@ planの終了0と追加・変更・削除ゼロを合格とし、終了2は未�
 差分が残る場合は内容を報告し、実環境を書き換えてゼロに合わせない。
 
 `preserve()`は実環境に同名変数が存在することを保証しない。
-値を表示せず、Webの`PRESSWATCH_API_BASE_URL`・`PRESSWATCH_BASIC_AUTH_USER`・`PRESSWATCH_BASIC_AUTH_PASSWORD`、APIの`DATABASE_URL`・`PRESSWATCH_DB_CA_CERT`のキーが存在することを別に確認する。
+値を表示せず、Webの`PRESSWATCH_API_BASE_URL`・`PRESSWATCH_BASIC_AUTH_USER`・`PRESSWATCH_BASIC_AUTH_PASSWORD`、APIと取得ジョブそれぞれの`DATABASE_URL`・`PRESSWATCH_DB_CA_CERT`のキーが存在することを別に確認する。
 欠落があれば未完了とし、この段階で追加・変更しない。
 変更ゼロは秘密値の正しさやサービスの正常動作の保証ではない。
 
 ### 管理する範囲と新環境で必要な操作
 
 配置元、Dockerfile、起動・ヘルスチェック、地域・レプリカ、再起動、Serverless、外向きIPv6、設定済みリソース上限と通常の環境変数を現況と対応付ける。
-設定値の意味は本書の限定配置手順に従い、明示値とRailway提供値を区別する。
+設定値は以下のサービス別の手順を参照し、明示値とRailway提供値を区別する。
 自動デプロイ無効・初回配置保留、生成HTTPSドメインと転送先ポート、APIに公開経路がないこと、費用上限・通知は手動の設定・確認事項として残す。
 Supabaseのmigration・seed・ロール・バックアップも既存のDB手順で管理する。
-新環境では`preserve()`だけでは通常値も秘密値も用意できないため、上記の配置設定表に従って対象サービスへ必要な値を安全に登録し、接続先と手動管理項目を確認してから配置承認へ進む。
-取り込み時の`build.builder`は`RAILPACK`だが、Dockerfileの選択には既存の`RAILWAY_DOCKERFILE_PATH`が必要であり、この変数も`preserve()`で保持している。
-キーの存在とplanの変更ゼロだけでは、Dockerfileのパスなどの通常値まで新環境へ再現したことにはならない。
+新環境では、Web・APIは[限定配置手順の設定表](#railwayでの限定配置手順)、取得ジョブは[定期取得ジョブの運用](scheduled-fetch.md)に従い、各サービスに必要な値を安全に登録する。
+接続先と手動管理項目を確認してから配置承認へ進む。
+Web・APIの`build.builder`は`RAILPACK`で、Dockerfileの指定には`preserve()`で保持する`RAILWAY_DOCKERFILE_PATH`を使う。
+取得ジョブの`RAILWAY_DOCKERFILE_PATH`はIaCに直接記載している。
+キーの存在とplanの変更ゼロだけでは、`preserve()`で保持する値の正しさまでは確認できない。
 
 [公式IaC手順](https://docs.railway.com/infrastructure-as-code)、[CLI仕様](https://docs.railway.com/cli/config)を参照する。
 
@@ -515,7 +532,9 @@ Railwayの基盤上限をアプリのリクエスト数制限とは扱わない�
 Under Attack Modeは非ブラウザ通信への影響も確認してから使う。
 [公開ネットワークの仕様](https://docs.railway.com/networking/public-networking/specs-and-limits)、[Railway WAF](https://docs.railway.com/networking/waf)を参照する。
 
-## DB運用と後続の取得ジョブ
+<a name="db運用と後続の取得ジョブ"></a>
+
+## DB運用と復旧
 
 保存済み原本のSupabaseへの投入・再分類と内部API・本人向けWebの確認は完了し、確認範囲は[限定配置での適用・確認状況](supabase-data-import.md#限定配置の適用と確認状況)に記録する。
 
@@ -687,11 +706,10 @@ Supabaseの管理スキーマ、Storageファイル、サービス設定、ロ�
 FreeのEgress枠は非キャッシュ・キャッシュ各5 GBで、DBの転送見積りにキャッシュ枠を足さない。
 通信量や容量が収まらない場合は、取得間隔を延ばす前に有料移行または復旧目標の見直しを判断する。
 時点復旧は月100 USDからの追加機能となり、今回の方針は週次エクスポートと別場所での保管を採用する。
-Railway Hobbyは月5 USDの利用料を含み、超過分は別途発生する。
 
-[Supabaseの料金](https://supabase.com/pricing)、[バックアップ](https://supabase.com/docs/guides/platform/backups)、[Egress](https://supabase.com/docs/guides/platform/manage-your-usage/egress)、[Railwayの料金](https://docs.railway.com/pricing/plans)を参照する。
+[Supabaseの料金](https://supabase.com/pricing)、[バックアップ](https://supabase.com/docs/guides/platform/backups)、[Egress](https://supabase.com/docs/guides/platform/manage-your-usage/egress)を参照する。
 実アカウント確認・実DB診断・バックアップ取得・復元試験は、対象・方法・影響を示して別承認を得る。
-定常取得・隔離復元・48時間以内の復旧、Railway停止中の取得抑止はこの文書では実績未確認として扱う。
+定常バックアップの取得・隔離復元・48時間以内の復旧、Railway停止中の取得抑止はこの文書では実績未確認として扱う。
 
 ## セキュリティ更新と後続タスク
 
@@ -715,7 +733,6 @@ Railway Hobbyは月5 USDの利用料を含み、超過分は別途発生する�
 - 本番の`fetch-job`はDeployment ID `6d68669b-77e9-4f35-8033-15937d0cea61`をユーザーが確認した。
   配置SHAと依存版は未確認である。
 
-限定配置の利用量評価と一般公開の残条件は[Phase 7の進捗](tasks.md#phase-7-定期実行と運用準備)で管理する。
 一般公開前には過剰要求対策、最新のセキュリティ情報、実測費用、DBの復旧とバックアップ方針を再確認する。
 
 ## 定期取得ジョブ
@@ -725,5 +742,4 @@ Railway Hobbyは月5 USDの利用料を含み、超過分は別途発生する�
 Docker構成とローカル検証は[本番用Docker](production-docker.md#定期取得用scheduled-jobターゲット)と[監督CLIの検証](local-development.md#定期取得の監督cliを検証する)に記載する。
 
 初回の手動取得では249件を追加し、既存データ保持・分類・API・Webの正常動作を確認した。
-Cronは毎日10:30・16:30 JSTで設定し、両枠の起動・終了と、新着の保存・Web表示・DB件数の一致を確認した。
-長期費用評価や一般公開に必要な残作業は[Phase 7の進捗](tasks.md#phase-7-定期実行と運用準備)で管理する。
+定期取得の導入時に、両方の予定枠の起動・終了と、新着の保存・Web表示・DB件数の一致を確認した。
