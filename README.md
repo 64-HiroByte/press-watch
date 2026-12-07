@@ -10,7 +10,7 @@ PressWatch は、環境省の報道発表を収集・整理し、環境計量分
 
 一方で、分野横断の情報から自分の担当業務に関係するものを見つけ続けるには多くの手間がかかり、情報の見落としや確認の属人化、確認忘れといった課題がありました。
 
-PressWatch は、こうした情報収集の負担や見逃しリスクを減らすために、**「当時あったらよかったもの」** を形にするプロジェクトです。
+PressWatch は、必要な記事を探す手間を減らし、担当分野の新着を継続して確認できるようにするために開発しています。
 
 ## 現在の機能と開発状況
 
@@ -23,7 +23,8 @@ PressWatch は、こうした情報収集の負担や見逃しリスクを減ら
   文字サイズ・テーマの切り替えと、狭い画面の検索ドロワーも利用できます。
 - 手動コマンドで環境省の一覧・月別アーカイブから報道発表を取得し、PostgreSQLへ保存できます。
   初回全件取得、通常の差分取得、詳細ページURLによる重複防止に対応しています。
-- 環境省の報道発表を定期取得し、新着をデータベースに保存します。
+- Railway Cronで環境省の報道発表を定期取得し、新規記事を保存します。
+  運用者はジョブの実行結果と失敗を確認できます。
 - 共有の固定カテゴリのseed、新規保存時の自動分類、既存記事の再分類を行うCLIを用意しています。
 - ヘルスチェック、検索・絞り込み・ページ送りに対応した一覧取得、固定カテゴリの選択肢取得の読み取りAPIを提供します。
   `GET /health`はDB設定に依存せず、`GET /press-releases`はoffset方式のページネーションに対応しています。
@@ -32,32 +33,28 @@ PressWatch は、こうした情報収集の負担や見逃しリスクを減ら
 
 タイトル・公開日・詳細ページURL・取得元カテゴリを収集し、取得時刻などとともにDBへ保存します。
 詳細ページURLを重複判定キーとし、通常の差分取得では保存済みレコードのタイトル・公開日・取得元カテゴリを更新しません。
-通常の差分取得は、DB内の最新公開月を含む直近3か月の既知URLを使い、既知URLだけの月へ到達すると停止します。
+定期取得では、DB内の最新公開月を含む直近3か月の既知URLを使い、月別ページを最大6ページ巡回します。
+既知URLだけの月に達すると止まるため、長期停止後にすべての不足分を取得できるとは限りません。
 固定カテゴリの初期データは保存前にseedで取り込み、既存記事の分類変更は専用の再分類CLIで行います。
 
-scraper単体のCLIは、DB保存前の解析結果をJSONで確認するための入口です。
-`--output`は検証用スナップショット、`--verbose`は進捗表示に使い、成功結果をstdout、進捗・エラーをstderrへ出力します。
-初回全件取得では`--crawl-state-dir`で取得済みHTMLとmanifestを一時保存でき、途中失敗後に手動再開できます。
-この巡回stateはローカルの初回取得用で、定期実行の履歴・再試行管理には使いません。
-最終JSONの確認後に専用のcleanup操作で削除します。
+環境省の取得元カテゴリとPressWatchの固定カテゴリは分けて保存します。
+水関連は検査・測定の対象に合わせて「水道」「環境水」「排水」に分け、記事タイトルのキーワードで分類します。
+一つの記事が複数カテゴリに該当することや、どのカテゴリにも該当しないことがあります。
+採用した語句と調査対象は[固定カテゴリ](docs/fixed-categories.md)を参照してください。
 
-実HTTP取得前には現在のrobots.txtと利用条件を確認します。
-1回のscraper CLI実行内では、起点・月別ページ・同一オリジンのredirect先を含むHTTP要求の開始間隔を3秒以上にします。
-取得・停止・再開の仕様は[スクレイピング仕様](docs/scraping-env-go-jp.md)、保存・seed・再分類の操作と失敗時の扱いは[開発手順](docs/local-development.md#手動で取得してdbへ保存する)を参照してください。
+取得・保存の仕様と利用条件は[スクレイピング仕様](docs/scraping-env-go-jp.md)、手動取得・seed・再分類の操作は[データ操作](docs/data-operations.md)にまとめています。
 
 ### 公開・運用に向けた残作業
 
-RailwayにWebと内部APIを本人向けに限定配置済みです。
-外部からの入口はBasic認証で保護したHTTPSのWebだけとし、APIは内部ネットワーク専用です。
-Supabaseへの保存済み原本34,421件の投入・再分類と、内部API・本人によるWeb画面の確認を完了しています。
-確認範囲は[限定配置での適用・確認状況](docs/supabase-data-import.md#限定配置の適用と確認状況)を参照してください。
-一般公開に先立ち、Webと内部APIのリクエスト数制限がデプロイ先で機能することを確認します。
-配置構成・検証・停止の手順は[デプロイ構成と運用計画](docs/deployment.md)を参照してください。
+RailwayにWeb、内部API、定期取得ジョブを配置し、SupabaseのPostgreSQLを使用しています。
+現在のWebはBasic認証付きの本人向け限定運用です。
+2026年12月7日のRailway Hobby移行後も、予定枠の起動と新着の保存を確認しました。
 
-永続開発DBでは固定カテゴリの適用と34,421件の実データ検証を完了し、DB再起動後の保持まで確認済みです。
-ローカルでの利用者による画面確認も完了し、検証用の一時API・Webは停止済みです。
-環境別の結果と次の条件は[開発手順](docs/local-development.md#永続開発dbで実データを確認する)を参照してください。
-テスト専用DB・合成データでの検証と、公開運用の準備は区別しています。
+実データ投入時は、保存済み原本34,421件の投入・再分類と内部API・Webでの表示を確認しました。
+確認範囲は[限定配置での適用・確認状況](docs/supabase-data-import.md#限定配置の適用と確認状況)に記録しています。
+
+一般公開前には、本番記事のスナップショット取得と隔離DBでの再構築、公開構成での要求数制限・内部APIとDBの保護、画面の出典・独自分類の表示を確認します。
+詳しくは[デプロイと復旧](docs/deployment.md#db運用と復旧)と[公開前のタスク](docs/tasks.md#公開前の再確認と文書点検)を参照してください。
 
 MVPは定期取得と失敗確認までを含みます。
 ユーザー登録・アカウント認証、ブックマーク、ユーザー定義カテゴリ、本格的な実行履歴管理はMVP後に扱います。
@@ -69,7 +66,8 @@ MVPは定期取得と失敗確認までを含みます。
 FastAPIは保存済みデータの検索・絞り込みと一覧・カテゴリ選択肢の取得を担当します。
 Next.jsサーバーがFastAPIへ問い合わせ、ブラウザーには一覧と検索・カテゴリ・ページ送りの操作を表示します。
 
-DBにはSQLAlchemyとpsycopgで直接接続し、SupabaseのData APIは使用しません。
+DBにはSQLAlchemyとpsycopgで直接接続し、SupabaseのData APIは無効にしています。
+APIのロールは読み取り専用とし、取得ジョブには原本と所属の追加に必要な権限を持つ別のロールを使います。
 WebのAPI接続先はサーバー専用の`PRESSWATCH_API_BASE_URL`で指定し、DB資格情報をWebへ渡しません。
 取得・描画と画面操作の責務は[Server／Client境界](docs/tech-stack.md#一覧の取得とserverclient境界)にまとめています。
 
@@ -101,14 +99,9 @@ press-watch/
 
 ## ローカルで動かすには
 
-1. [前提ツール](docs/local-development.md#前提ツール)と[Node.js・pnpmの準備](docs/local-development.md#web用のnodejsとpnpm)を確認します。
-2. API・DBを含めて起動する場合は、[設定ファイルの準備](docs/local-development.md#用意するファイル)と[Docker Composeの起動手順](docs/local-development.md#docker-compose-で全体を起動する)に従います。
-   一覧の利用には、接続先DBへのmigrationとカテゴリ初期データの準備が必要です。
-   [DB migration](docs/db-migrations.md#実行方針)と[固定カテゴリのseed手順](docs/local-development.md#固定カテゴリの初期データを取り込む)で、対象DB・適用状況・操作の影響を確認してください。
-3. Webをホスト上で単体起動する場合は、[起動手順](docs/local-development.md#フロントエンドを単体で起動する)と[製品一覧のAPI接続設定](docs/local-development.md#製品一覧の接続先と実api画面テスト)を確認します。
-   保存済みの専用検証DBを使う場合も、同手順の再利用条件を確認してください。
-
-実HTTP取得、DBへの保存・migration・seed・再分類は、それぞれの手順と対象を確認してから実行してください。
+1. [ローカル開発手順](docs/local-development.md)に従い、新規DBにmigrationと初期カテゴリを適用します。
+   ブラウザーで記事0件の一覧が正常表示されるところまで確認できます。
+2. [合成データでの機能確認](docs/local-development.md#合成データで検索と絞り込みを試す)では、専用のDBとAPIを使い、実サイトにアクセスせずに検索・絞り込み・ページ送りを試せます。
 
 ### 実サイト・DBを使わずに取得・解析を確認する
 
@@ -117,13 +110,13 @@ press-watch/
 
 ```bash
 cd packages/scraper
-uv sync
-PYTHONPATH=src uv run python -m press_watch_scraper --from-file tests/fixtures/env_press_index_sample.html
+uv sync --locked
+PYTHONPATH=src uv run --locked --no-env-file python -m press_watch_scraper --from-file tests/fixtures/env_press_index_sample.html
 cd ../..
 ```
 
 JSONでは取得件数、月別リンク候補、停止理由、各記事のタイトル・公開日・URL・取得元カテゴリを確認できます。
-ファイル出力・実HTTP取得・手動再開・完了stateの削除など、詳しいCLI操作は[開発手順](docs/local-development.md#scraper-を単体で起動する)を参照してください。
+ファイル出力・実HTTP取得・手動再開・完了stateの削除など、詳しいCLI操作は[データ操作](docs/data-operations.md#scraper-を単体で起動する)を参照してください。
 
 ## 詳しいドキュメント
 
@@ -134,7 +127,11 @@ JSONでは取得件数、月別リンク候補、停止理由、各記事のタ�
 | [タスク一覧](docs/tasks.md) | 進捗・完了状態・残作業 |
 | [技術構成](docs/tech-stack.md) | 技術選定・採用版・責務分担 |
 | [一覧UI](docs/frontend-ui.md) | 操作・URL・表示状態とUI部品の出典 |
-| [ローカル開発手順](docs/local-development.md) | 起動・コマンド・検証方法と確認実績 |
+| [ローカル開発手順](docs/local-development.md) | ツール準備・起動・確認・停止 |
+| [テストと検証](docs/testing.md) | テスト・専用検証DB・CI |
+| [取得・保存とデータの確認](docs/data-operations.md) | 取得、分類、保存データの照合 |
+| [デプロイと運用](docs/deployment.md) | 限定配置・一般公開前の確認・DB復旧 |
+| [定期取得ジョブ](docs/scheduled-fetch.md) | 実行範囲・結果確認・停止と再開 |
 | [スクレイピング仕様](docs/scraping-env-go-jp.md) | 取得対象・巡回・待機・停止条件 |
 | [DB migration](docs/db-migrations.md) | スキーマ変更と環境別の適用状況 |
 | [固定カテゴリ](docs/fixed-categories.md) | 初期データ・分類・絞り込みの仕様 |

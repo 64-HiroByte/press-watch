@@ -7,7 +7,7 @@
 
 | 項目 | 設定 |
 | --- | --- |
-| 対象 | Railway brilliant-compassion / production / fetch-job、Supabase PressWatch / postgres |
+| 対象 | Railwayの本番 `fetch-job`、Supabaseの対象プロジェクトの `postgres` |
 | ビルド | `infra/docker/python.Dockerfile`、`PRESSWATCH_PYTHON_TARGET=scheduled-job` |
 | 実行基盤 | シンガポール（`asia-southeast1-eqsg3a`）に1レプリカ、restart NEVER、draining 30秒 |
 | Cron | `30 1,7 * * *` UTC、毎日10:30・16:30 JST |
@@ -57,6 +57,8 @@ DATABASE_URLは`postgresql+psycopg://…/postgres?sslmode=verify-full`形式と�
 ```
 
 手動・再配置・Cronを同じ監督入口に通し、外部HTTPの前にsession advisory lockを非待機取得する。
+排他は、同じDBへ接続する監督CLI同士に効く。
+取得・保存CLIの直接起動、seed、再分類は対象外なので、対象DBの書込み作業と重ならないよう調整する。
 ロック保持接続を5秒ごとに照会し、応答上限5秒・最大無応答10秒で停止へ進む。
 接続喪失から停止までの短い重複HTTPを完全に防ぐ保証はない。
 実行上限は30分、自動再接続・再試行なし。
@@ -69,7 +71,7 @@ Outbound IPv6が画面にない場合は固定CLIの`outbound-network ipv6 enabl
 | 項目 | 現在の運転条件 |
 | --- | --- |
 | 変更前バックアップ | 初回投入・DB移行・再分類など、変更前の復元地点が必要なときに取得 |
-| 保存と検査 | 本人Macの新規ディレクトリへpublic export。表・連番・ACL、全体読取り、サイズ・SHA-256を検査 |
+| 保存と検査 | 開発コンテナのマウント範囲外にpublic export。表・連番・ACL、全体読取り、サイズ・SHA-256を検査 |
 | 変更前バックアップの保持 | 変更前に取得したdumpを運転期間と終了後7日間保持 |
 | Supabaseの容量 | DB 400 MB・ディスク1.6 GB・今期Egress 4 GBへの到達・超過予測で停止 |
 
@@ -77,13 +79,14 @@ Outbound IPv6が画面にない場合は固定CLIの`outbound-network ipv6 enabl
 対象のDirect Hostと既存公開CAを指定し、public schemaをcustom形式で新規取得する。
 管理パスワードはpg_dumpの非表示プロンプトへ入力し、親のDATABASE_URL・PG設定・認証ファイルは使用しない。
 
-保存先は`tmp/supabase-scheduled-fetch/<UTC日時>-<乱数>/`で、ディレクトリ700・ファイル600、毎回新規作成する。
+保存先はリポジトリ外かつ開発コンテナのマウント範囲外にある非公開ディレクトリとする。
+実行ごとに新しいディレクトリ（700）を作り、ファイルは600で保存する。
 取得・収録検査・全体読取りの成功とサイズ・SHA-256を記録する。
 変更前バックアップでは、対象の手順が認める場合に同じ形式・schema・17.11の隔離復元実績を再利用する。
 既存の補助スクリプトを使う場合は`backup-result.json`の`backup_verified=true`・`archive_read_check=true`がこの検査の成功を表す。
 形式・schema・クライアント変更時は必要な復元検証を行う。
 public限定のため、ロール定義・期限等のSQLと診断記録も併せて保持する。
-変更前バックアップのローカル保管に加え、[定常バックアップ](deployment.md#定常バックアップ)では別場所の媒体と定期的な隔離復元を使う。
+限定運用中の復旧方針と公開前のスナップショットは[バックアップと公開前の復元確認](deployment.md#バックアップと公開前の復元確認)を参照する。
 
 費用・容量は09:30・17:15にRailway Workspace Usageの利用額、Supabase ProjectsのDB/Egress、InfrastructureのDiskで確認する。
 費用・容量や実行結果の確認を担当できない日は事前に停止する。
@@ -97,7 +100,9 @@ Supabaseの容量基準は、見直しに合意するまで適用する。
 
 ### バックアップの実行と検査
 
-本人Macの対話ターミナルでリポジトリルートから実行する。
+対話ターミナルでリポジトリルートから実行する。
+保存先の親ディレクトリは、所有者だけがアクセスできる既存の非公開ディレクトリを指定する。
+シンボリックリンクを解決した実パスで、リポジトリ外かつ開発コンテナのマウント範囲外であることを確認する。
 入力は確認済み17.11のbinディレクトリ、PressWatchのConnect → Direct connectionのHost、既存の公開CAの絶対パスで、パスは引用符を付けず入力する。
 パスワードはpg_dumpが求める非表示プロンプトへ入力する。
 接続はpostgres / postgres、5432、verify-fullに固定し、読取り専用でpublicだけを取得する。
@@ -117,8 +122,18 @@ printf '公開CAの絶対パス: '; read -r backup_ca
 test -x "$backup_client/pg_dump"
 test -x "$backup_client/pg_restore"
 test -f "$backup_ca"
-mkdir -p tmp/supabase-scheduled-fetch
-backup_dir=$(mktemp -d "${PWD}/tmp/supabase-scheduled-fetch/$(date -u +%Y%m%dT%H%M%SZ)-XXXXXX")
+printf '非公開の保存先（既存ディレクトリの絶対パス）: '
+IFS= read -r backup_parent
+[[ "$backup_parent" = /* && -d "$backup_parent" ]]
+repo_root=$(pwd -P)
+backup_parent=$(cd -P -- "$backup_parent" && pwd -P)
+case "$backup_parent/" in
+  "$repo_root/"*)
+    printf 'リポジトリ外の保存先を指定してください。\n' >&2
+    exit 1
+    ;;
+esac
+backup_dir=$(mktemp -d "$backup_parent/$(date -u +%Y%m%dT%H%M%SZ)-XXXXXX")
 env -i PATH=/usr/bin:/bin PGHOST="$backup_host" PGPORT=5432 \
   PGDATABASE=postgres PGUSER=postgres PGSSLMODE=verify-full \
   PGSSLROOTCERT="$backup_ca" PGSSLCERTMODE=disable PGGSSENCMODE=disable \
@@ -146,45 +161,6 @@ archive-schema.sqlではpresswatch_fetch_writerへのGRANTが収録されてい�
 途中失敗・収録不足があれば、バックアップを前提とするDB変更へ進む前に解消する。
 この例はexportとローカル読取り検査だけを行い、本番復元は行わない。
 
-### 定常バックアップの比較基準と復元確認
-
-1. `fetch-job`の実行終了を確認し、次の起動前に、手動書込み・移行・権限変更も入らない時間を確保する。
-   この時間帯に上記のdumpを取得し、同じDBから比較基準を読取り専用で記録する。
-   接続先の照合・Direct接続・`verify-full`・秘密値の扱いは[取得手順](#バックアップの実行と検査)に従う。
-   dump開始から基準取得完了までに書込み、連番操作、スキーマや権限の変更が入った場合や、時点がそろっていると確認できない場合は、その組を採用しない。
-2. 業務4表の件数、原本の日付範囲、分類の定義と全所属、revision、連番の定義・状態、所有者・ACL・ロール属性・所属を含む権限の基準を残す。
-   原本は次の固定順で読み取り、取得元・隔離復元先ともにUTF-8、`TimeZone=UTC`、`DateStyle=ISO, YMD`を指定して、`COPY TO STDOUT`のテキスト出力だけをSHA-256に入力する。
-
-   ```sql
-   COPY (
-       SELECT id, title, source_url, published_at, source_categories,
-              fetched_at, created_at, updated_at
-       FROM public.press_releases
-       ORDER BY id
-   ) TO STDOUT WITH (FORMAT text, ENCODING 'UTF8');
-   ```
-
-   テキスト形式のタブ区切りと既定のNULL表現を使い、空値・改行・配列の表現を変換しない。
-   `psql`を使う場合は`-X -q -v ON_ERROR_STOP=1`で利用者設定・通常メッセージの混入とSQLエラー後の続行を防ぎ、パイプでハッシュを計算する場合は`pipefail`を有効にする。
-   COPYの完了とハッシュ計算の終了状態を両方確認し、失敗時の部分出力・空出力から得たハッシュは採用しない。
-   原本の出力はファイルやログへ残さず、再計算に必要な設定・列順とハッシュを記録する。
-3. `public`の同じ業務4表と`alembic_version`について、列のデフォルト式と制約・索引の定義を取得元から記録する。
-   制約は`pg_constraint`の種類・`pg_get_constraintdef`で得た定義・検証状態と、`pg_attribute.attnotnull`の列単位の状態を記録する。
-   デフォルト式は`pg_attribute`の削除されていないユーザー列（`attnum > 0`、`attisdropped = false`）に、`pg_attrdef`を表と列の番号（`attrelid = adrelid`、`attnum = adnum`）で左結合し、`pg_get_expr(adbin, adrelid)`の結果を記録する。
-   式のない列も記録に含め、原本の`id`の連番参照や`created_at`・`updated_at`の`now()`が復元先で欠けた場合に検出できるようにする。
-   索引は制約に付随するものも含め、`pg_get_indexdef`の定義と`pg_index`の有効・更新受付・存続状態（`indisvalid`・`indisready`・`indislive`）を記録する。
-   両環境で照合用の`search_path`を`pg_catalog`にそろえ、スキーマ・表・列またはオブジェクト名を固定順で比較する。
-   OIDは取得時の結合に使い、比較値には含めない。
-4. 比較基準を取得時刻・revision・dumpのSHA-256に対応付ける。
-   dumpと基準記録を同じ世代として二重保管し、コピーしたファイルのSHA-256が元の組と一致することを確認する。
-   時点ずれ、記録不足、検査失敗、二重保管の未完了があれば定常バックアップの成功とせず、正常な世代を保持する。
-5. 初回・3か月ごと・形式やスキーマの変更時に、別場所のコピーと基準記録のSHA-256を取得時の記録と照合し、[既存の隔離復元手順](supabase-data-import.md#バックアップと隔離復元)に従って復元する。
-   原本全8列のSHA-256と列のデフォルト式・制約・索引の一覧を同じ条件で再取得し、件数・日付範囲・分類・revision・連番・権限とともに選んだ世代の基準へ照合する。
-   依存不足・復元エラー・未確認項目・ハッシュの差・定義の欠落や追加・状態の相違は未合格とし、切替を保留する。
-   復元候補を実際の切替に使う前にも同じ照合を行い、結果と所要時間を記録する。
-
-[COPYのテキスト形式](https://www.postgresql.org/docs/17/sql-copy.html)、[デフォルト式のカタログ](https://www.postgresql.org/docs/17/catalog-pg-attrdef.html)、[制約のカタログ](https://www.postgresql.org/docs/17/catalog-pg-constraint.html)、[定義取得関数](https://www.postgresql.org/docs/17/functions-info.html)、[索引のカタログ](https://www.postgresql.org/docs/17/catalog-pg-index.html)を参照する。
-
 ## 結果・失敗の確認
 
 11:15・17:15 JSTを目安にCron Runs / Deploy Logsで予定枠の起動由来・開始終了・結果を確認する。
@@ -197,11 +173,14 @@ archive-schema.sqlではpresswatch_fetch_writerへのGRANTが収録されてい�
 | 3 | 排他競合による見送り |
 | 124 | 30分の時間上限 |
 | 130 / 143 | SIGINT / SIGTERMによる中断 |
-| 1 / 2 | 接続・取得・保存・後片付け等の異常、または引数の誤り |
+| 1 | 接続・取得・保存・後片付け等の異常 |
+| 2 | 引数の誤り |
 | 記録なし・前回Active | 欠落・前回残存によるスキップを調査 |
 
 45分後は調査・停止判断の目安であり、Railwayの起動保証ではない。
-失敗時は後続を停止し、当該runの配置ID・image digest・時刻とタイムゾーン・理由・件数・巡回URL・停止理由を実施記録へ保存する。
+失敗時は後続を停止し、当該runの配置ID・image digest・時刻とタイムゾーン・終了コード・確認できた理由を実施記録へ保存する。
+件数・巡回URL・停止理由は結果JSONや進捗から確認できた範囲で記録する。
+ログを実施記録へ転記・共有するときは秘密情報を除く。
 ジョブが正常終了していても、API・Webの不具合、保護設定や対象環境の不一致、DBの休止・read-onlyが判明した場合は後続を停止する。
 標準通知は補助とし、メールやスキップ通知の到着を前提にしない。
 Hobbyのログ保持は7日なので、異常結果は観測時に保存する。
@@ -229,8 +208,9 @@ DBの増加件数はログの保存件数と一致した。
 Cron解除だけでは既存プロセスは止まらない。
 終了・停止確認と元配置ID記録後にprepare-onlyへ復帰し、元runの保存状態は後から照合する。
 commit後の結果出力・接続終了の失敗もあるため、非0終了だけで未保存と判断しない。
-DB照合不能なら保存成否を未確定とし、再実行しない。
-再開は原因が解消し、保存状態が確定してから判断する。
+DB照合不能なら保存成否を未確定とし、再実行を保留する。
+元DBの喪失により照合できない場合は、[取得再開の例外手順](deployment.md#元dbを失った場合の取得再開)に従う。
+元DBを確認できる場合は、原因の解消と保存状態の確定後に再開を判断する。
 利用中のRailwayプランで定期取得が可能であること、現在の費用・容量の運転条件を満たすこと、保存用ロールが有効なことを確認し、再実行範囲を決める。
 Supabaseの休止・異常、Railwayの費用停止や自動復帰では[DB運用と復旧](deployment.md#db運用と復旧)に従う。
 本番復元・既存行削除・全件再分類・強制DBセッション切断は本手順の対象外とし、影響と復旧先を決めて別の手順で扱う。
