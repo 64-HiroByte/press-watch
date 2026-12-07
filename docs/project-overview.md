@@ -134,11 +134,8 @@ PressWatch は、環境省の報道発表を定期取得し、必要な情報を
 - データベース: PostgreSQL
 - 開発環境: Docker / docker compose
 - リポジトリ構成: モノレポ
-
-### 検討中
-
-- Cron を含む定期実行方式
-- デプロイ先
+- デプロイ先: Railway
+- 定期実行: Railway Cron
 
 ---
 

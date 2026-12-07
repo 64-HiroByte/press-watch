@@ -9,11 +9,10 @@
 | --- | --- |
 | 対象 | Railway brilliant-compassion / production / fetch-job、Supabase PressWatch / postgres |
 | ビルド | `infra/docker/python.Dockerfile`、`PRESSWATCH_PYTHON_TARGET=scheduled-job` |
-| 実行基盤 | シンガポール（`asia-southeast1-eqsg3a`）に1レプリカ、既存Trial枠2 vCPU・1 GB、restart NEVER、draining 30秒 |
+| 実行基盤 | シンガポール（`asia-southeast1-eqsg3a`）に1レプリカ、restart NEVER、draining 30秒 |
 | Cron | `30 1,7 * * *` UTC、毎日10:30・16:30 JST |
 | 接続 | Direct connection・外向きIPv6・`verify-full`、専用保存用ロール |
 
-両方の予定枠でCronの起動と正常終了を確認し、新着の保存とWeb表示、保存件数とDBの一致も確認した。
 Cronの開始時刻には遅延があり、前回実行が残ると次回はスキップされる。
 HTTP healthcheck・公開ドメイン・TCP Proxy・GitHub自動配置は設定しない。
 
@@ -69,12 +68,10 @@ Outbound IPv6が画面にない場合は固定CLIの`outbound-network ipv6 enabl
 
 | 項目 | 現在の運転条件 |
 | --- | --- |
-| 運転方針 | 定期取得を継続したまま、RailwayのTrial終了前に本人がHobbyへ切り替える |
 | 変更前バックアップ | 初回投入・DB移行・再分類など、変更前の復元地点が必要なときに取得 |
 | 保存と検査 | 本人Macの新規ディレクトリへpublic export。表・連番・ACL、全体読取り、サイズ・SHA-256を検査 |
 | 変更前バックアップの保持 | 変更前に取得したdumpを運転期間と終了後7日間保持 |
 | Supabaseの容量 | DB 400 MB・ディスク1.6 GB・今期Egress 4 GBへの到達・超過予測で停止 |
-| 保存用ロール期限 | 2026-12-08 13:24:24.276826 UTC / 22:24:24.276826 JST。延長して運転する場合は7日前までに継続・更新を判断 |
 
 バックアップは下記の[実行・検査手順](#バックアップの実行と検査)に従い、既存PostgreSQL 17.11のpg_dump/pg_restoreを絶対パスで使用する。
 対象のDirect Hostと既存公開CAを指定し、public schemaをcustom形式で新規取得する。
@@ -88,13 +85,14 @@ Outbound IPv6が画面にない場合は固定CLIの`outbound-network ipv6 enabl
 public限定のため、ロール定義・期限等のSQLと診断記録も併せて保持する。
 変更前バックアップのローカル保管に加え、[定常バックアップ](deployment.md#定常バックアップ)では別場所の媒体と定期的な隔離復元を使う。
 
-費用・容量は09:30・17:15にRailway Usageの利用額とTrial中の残高、Supabase ProjectsのDB/Egress、InfrastructureのDiskで確認する。
+費用・容量は09:30・17:15にRailway Workspace Usageの利用額、Supabase ProjectsのDB/Egress、InfrastructureのDiskで確認する。
 費用・容量や実行結果の確認を担当できない日は事前に停止する。
-課金・容量には集計遅延・丸めがあり、残高にはAPI・Webの消費も含まれる。
-通知額・Hard limitの設定状況は未確認である。
-Hard limitが設定されている場合は、利用額を確認して到達前に対応を判断する。
-Supabaseの容量基準は、見直しに合意するまでRailwayのHobby移行後も適用する。
-保存用ロールの更新はロールの期限に従い、対象と影響を確認して判断する。
+課金・容量には集計遅延や丸めがあり、Workspaceの利用額にはAPI・Webの消費も含まれる。
+費用通知を受けたら、[Railwayの料金と利用上限](deployment.md#railwayの料金と利用上限)に沿って停止上限へ達する前に対応を判断する。
+Supabaseの容量基準は、見直しに合意するまで適用する。
+
+保存用ロールのパスワード期限はSupabaseのSQL Editorで`pg_catalog.pg_roles`の`rolvaliduntil`から確認する。
+運用上は期限の7日前を目安に、対象と影響を確認して更新を判断する。
 パスワード期限切れやNOLOGINは既存接続を切断しないため、ジョブ停止の代用にしない。
 
 ### バックアップの実行と検査
@@ -206,9 +204,15 @@ archive-schema.sqlではpresswatch_fetch_writerへのGRANTが収録されてい�
 失敗時は後続を停止し、当該runの配置ID・image digest・時刻とタイムゾーン・理由・件数・巡回URL・停止理由を実施記録へ保存する。
 ジョブが正常終了していても、API・Webの不具合、保護設定や対象環境の不一致、DBの休止・read-onlyが判明した場合は後続を停止する。
 標準通知は補助とし、メールやスキップ通知の到着を前提にしない。
-Trialのログ保持は7日なので、最初の両時刻と異常結果は観測時に保存する。
+Hobbyのログ保持は7日なので、異常結果は観測時に保存する。
 最初の両時刻の成功後は、照合時点までの全runを把握してDB件数を実行前基準とsaved_count合計に1回照合する。
 原本全列ハッシュ・分類定義・API・Web全操作を各runで繰り返さない。
+
+### Hobby移行と期限延長後の取得結果
+
+2026年12月7日の16:30 JSTの定期取得は終了コード`0`で完了した。
+取得4件のうち3件を保存し、1件を重複としてスキップした。
+DBの増加件数はログの保存件数と一致した。
 
 ## 停止・再開
 
@@ -228,7 +232,7 @@ commit後の結果出力・接続終了の失敗もあるため、非0終了だ�
 DB照合不能なら保存成否を未確定とし、再実行しない。
 再開は原因が解消し、保存状態が確定してから判断する。
 利用中のRailwayプランで定期取得が可能であること、現在の費用・容量の運転条件を満たすこと、保存用ロールが有効なことを確認し、再実行範囲を決める。
-Supabaseの休止・異常、Railwayの費用停止や自動復帰では[DB運用と後続の取得ジョブ](deployment.md#db運用と後続の取得ジョブ)に従う。
+Supabaseの休止・異常、Railwayの費用停止や自動復帰では[DB運用と復旧](deployment.md#db運用と復旧)に従う。
 本番復元・既存行削除・全件再分類・強制DBセッション切断は本手順の対象外とし、影響と復旧先を決めて別の手順で扱う。
 
 [Railway Cron](https://docs.railway.com/cron-jobs)、[ログ](https://docs.railway.com/observability/logs)、[Supabaseバックアップ](https://supabase.com/docs/guides/platform/backups)、[休止条件](https://supabase.com/docs/guides/platform/free-project-pausing)を参照する。
