@@ -90,7 +90,7 @@ Basic認証は将来のユーザー登録機能とは別であり、Supabase Aut
   Data API・Authの採用、権限・migration変更、DB再作成時の再確認条件は[DBの利用方針](tech-stack.md#db実装状態と未対応範囲)に従う。
 
 [Railwayの外向きIPv6](https://docs.railway.com/networking/outbound-networking#outbound-ipv6)、[Supabaseの接続・SSL設定](https://supabase.com/docs/guides/database/connecting-to-postgres)を参照する。
-準備と適用は[Supabaseへ進む条件](local-development.md#supabaseへ進む条件)に従って分ける。
+準備と適用は[Supabaseへ進む条件](data-operations.md#supabaseへ進む条件)に従って分ける。
 ローカルの実データ確認をSupabase適用済みの根拠にしない。
 
 ### Data API無効時のPostgRESTログ抑制
@@ -354,10 +354,9 @@ Webのブラウザ操作、HTTP応答・ヘッダー、設定閲覧は別の確�
 
 #### 限定配置での確認状況
 
-2026年11月8日、本人がPressWatchのSupabaseのSQL Editorで公式回避策を適用し、`Success. No rows returned`と正常終了した。
-同日に公式KBの手順を照合し、適用前に対象schema・設定・原本権限を再確認した。
-実環境の操作主体は本人であり、確認結果はSQL Editor・Railway Consoleの出力、本人の画面操作の報告と提供画像に基づく。
-PostgreSQLは17.6、ログの発行元はPostgREST 14.5・`authenticator`で、適用前はSQLSTATE `3F000`の同一エラーが約32秒間隔で発生していた。
+2026年11月8日に、本人がSupabaseのSQL Editorで公式の回避策を適用した。
+PostgreSQL 17.6、PostgREST 14.5の限定配置で、約32秒間隔のSQLSTATE `3F000` が適用後5分以上停止したことを確認した。
+DBと内部APIの照合結果、本人によるWeb操作、ログ画像を確認に用いた。
 
 | 対象 | 適用・確認結果 |
 | --- | --- |
@@ -368,13 +367,7 @@ PostgreSQLは17.6、ログの発行元はPostgREST 14.5・`authenticator`で、�
 | Data API・API非公開 | 本人の適用後の設定閲覧でもData APIオフ、Railway APIの公開ドメイン・TCP Proxyなしを再確認 |
 | 既存内部API | 前後の代表5件すべてHTTP 200。応答全体のSHA-256・件数・ページ情報・API配置SHAが一致。カテゴリ10件、原本34,421件、検索「土壌」823件、カテゴリ`air`1,004件 |
 | Web・認証拒否 | 本人のブラウザ操作で代表4操作の件数・ページ切替が前後一致。適用後も未認証・誤認証で一覧を見られないことを確認 |
-| 配置コード | 作業中のWeb・APIの稼働SHAを`1c43cd80f87ca0023bce2bf6d9ddea9c86757eba`と照合。再配置は行わず、適用後のAPI確認でも同じSHA |
-
-DBの適用後確認は06:41:52 UTC、APIロールの権限照合は06:44:39 UTCに行った。
-内部APIの比較基準は06:19:51 UTC、適用後の確認は06:46:17 UTCの本人のConsole出力を使用した。
-本人提供のPostgresログ画像では、表示時刻15:39:08を最後に同一エラーが止まり、15:39:24に適用SQLの記録、15:42:40・15:42:41に正常なcheckpointログがある。
-15:51頃までの表示範囲で、適用後5分以上の同一エラー停止と別のschema・権限・接続エラーへの置換がないことを確認し、保存設定と合わせてPostgRESTへの反映を判断した。
-画像内ではタイムゾーンが明示されていないため、これらは画面表示時刻として記録し、SQL結果のUTC時刻と区別する。
+| 配置コード | Web・APIの配置SHAを作業前後で照合し、再配置していないことを確認 |
 
 保証範囲は当日の診断・ログ画像・代表操作であり、将来の無期限の無発生や全schema・全関数の権限監査は含まない。
 WebのHTTPステータス・ヘッダーやRSC等の全経路を今回実測したとは扱わず、ブラウザ上で確認した範囲と区別する。
@@ -726,12 +719,9 @@ FreeのEgress枠は非キャッシュ・キャッシュ各5 GBで、DBの転送�
 - 隔離したAPIイメージでは依存版、`/health`、合成記事62件の一覧、固定カテゴリ10件、OpenAPI、末尾スラッシュ補正の`307`と`Location`を確認した。
   `scheduled-job`イメージでは同じ依存版と、通信を遮断した`prepare-only`の正常終了を確認した。
 - 更新前の本番APIは公開ドメインとTCP Proxyがないことをユーザーが確認した。
-  当時の配置SHA `d193fbaaf29882dcd5848f06c3a4b28ed5b6eb07`のlockfileはStarlette 1.0.0とFastAPI 0.136.0を固定していた。
-  更新後は本番APIだけを再配置し、Railwayの配置画面とWebの動作を確認したとユーザーから報告があった。
-  配置候補 `f431dc1` のlockfileはStarlette 1.3.1とFastAPI 0.136.0を固定している。
-  再配置後のDeployment ID・配置の完全SHA・Build Logsでの依存版確認の有無・稼働コンテナの依存版は未確認である。
-- 本番の`fetch-job`はDeployment ID `6d68669b-77e9-4f35-8033-15937d0cea61`をユーザーが確認した。
-  配置SHAと依存版は未確認である。
+  更新後は本番APIを再配置し、Railwayの配置画面とWebの動作を確認したとユーザーから報告があった。
+  当時の配置候補のlockfileはStarlette 1.3.1とFastAPI 0.136.0を固定している。
+  再配置後の実イメージの依存版と、本番のfetch-jobの配置SHA・依存版は未確認である。
 
 一般公開前には過剰要求対策、最新のセキュリティ情報、実測費用、DBの復旧とバックアップ方針を再確認する。
 
@@ -739,7 +729,7 @@ FreeのEgress枠は非キャッシュ・キャッシュ各5 GBで、DBの転送�
 
 `fetch-job`はAPIと分離した専用保存用ロールで動かし、同じ監督CLIを手動実行とRailway Cronに使用する。
 実行コマンド、TLS・権限、バックアップ、費用上限、期限管理、結果確認、停止・再開は[定期取得ジョブの運用](scheduled-fetch.md)を参照する。
-Docker構成とローカル検証は[本番用Docker](production-docker.md#定期取得用scheduled-jobターゲット)と[監督CLIの検証](local-development.md#定期取得の監督cliを検証する)に記載する。
+Docker構成とローカル検証は[本番用Docker](production-docker.md#定期取得用scheduled-jobターゲット)と[監督CLIの検証](testing.md#定期取得の監督cliを検証する)に記載する。
 
 初回の手動取得では249件を追加し、既存データ保持・分類・API・Webの正常動作を確認した。
 定期取得の導入時に、両方の予定枠の起動・終了と、新着の保存・Web表示・DB件数の一致を確認した。

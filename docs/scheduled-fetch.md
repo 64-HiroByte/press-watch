@@ -7,7 +7,7 @@
 
 | 項目 | 設定 |
 | --- | --- |
-| 対象 | Railway brilliant-compassion / production / fetch-job、Supabase PressWatch / postgres |
+| 対象 | Railwayの本番 `fetch-job`、Supabaseの対象プロジェクトの `postgres` |
 | ビルド | `infra/docker/python.Dockerfile`、`PRESSWATCH_PYTHON_TARGET=scheduled-job` |
 | 実行基盤 | シンガポール（`asia-southeast1-eqsg3a`）に1レプリカ、restart NEVER、draining 30秒 |
 | Cron | `30 1,7 * * *` UTC、毎日10:30・16:30 JST |
@@ -57,6 +57,8 @@ DATABASE_URLは`postgresql+psycopg://…/postgres?sslmode=verify-full`形式と�
 ```
 
 手動・再配置・Cronを同じ監督入口に通し、外部HTTPの前にsession advisory lockを非待機取得する。
+排他は、同じDBへ接続する監督CLI同士に効く。
+取得・保存CLIの直接起動、seed、再分類は対象外なので、対象DBの書込み作業と重ならないよう調整する。
 ロック保持接続を5秒ごとに照会し、応答上限5秒・最大無応答10秒で停止へ進む。
 接続喪失から停止までの短い重複HTTPを完全に防ぐ保証はない。
 実行上限は30分、自動再接続・再試行なし。
@@ -197,11 +199,14 @@ archive-schema.sqlではpresswatch_fetch_writerへのGRANTが収録されてい�
 | 3 | 排他競合による見送り |
 | 124 | 30分の時間上限 |
 | 130 / 143 | SIGINT / SIGTERMによる中断 |
-| 1 / 2 | 接続・取得・保存・後片付け等の異常、または引数の誤り |
+| 1 | 接続・取得・保存・後片付け等の異常 |
+| 2 | 引数の誤り |
 | 記録なし・前回Active | 欠落・前回残存によるスキップを調査 |
 
 45分後は調査・停止判断の目安であり、Railwayの起動保証ではない。
-失敗時は後続を停止し、当該runの配置ID・image digest・時刻とタイムゾーン・理由・件数・巡回URL・停止理由を実施記録へ保存する。
+失敗時は後続を停止し、当該runの配置ID・image digest・時刻とタイムゾーン・終了コード・確認できた理由を実施記録へ保存する。
+件数・巡回URL・停止理由は結果JSONや進捗から確認できた範囲で記録する。
+ログを実施記録へ転記・共有するときは秘密情報を除く。
 ジョブが正常終了していても、API・Webの不具合、保護設定や対象環境の不一致、DBの休止・read-onlyが判明した場合は後続を停止する。
 標準通知は補助とし、メールやスキップ通知の到着を前提にしない。
 Hobbyのログ保持は7日なので、異常結果は観測時に保存する。

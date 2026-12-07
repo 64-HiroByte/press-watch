@@ -59,8 +59,8 @@
 - 現行の固定版は24.22.3とし、ルートVolta・Webの継承設定・Web Dockerfile・Web CIで揃える
 
 [24.22.3](https://nodejs.org/en/blog/release/v24.22.3)で2026年11月11日公開のセキュリティ修正を取り込む。
-PC全体の既定Node.jsは24.21.0を維持し、Voltaの取得キャッシュとプロジェクト指定を使う。
-根拠とローカル・Docker・実CIの実行結果は[Node.js更新の検証記録](local-development.md#phase-7のnodejsセキュリティ更新)を参照する。
+ローカルでは、Voltaのプロジェクト指定で実行版を揃える。
+根拠とローカル・Docker・実CIの実行結果は[Node.js更新の検証記録](testing.md#phase-7のnodejsセキュリティ更新)を参照する。
 
 ### Next.js
 
@@ -122,7 +122,7 @@ sharpの配布構成に合わせてFreeBSD・WebContainers向けWasm経路と、
 この小タスクではpnpm本体の管理情報とTypeScript 5.9.3の解決版を維持した。
 
 Next.jsの設定では[公式の停止手順](https://nextjs.org/docs/app/guides/ai-agents#opting-out)に従い、`agentRules: false`で指示ファイルの自動生成・更新を止める。
-型生成・型チェック・ビルド・更新前後の表示比較は[開発手順](local-development.md#webの型チェックとビルド)に従う。
+型生成・型チェック・ビルド・更新前後の表示比較は[開発手順](testing.md#webの型チェックとビルド)に従う。
 
 更新は「Node.js・pnpmと実行環境」「Next.js・React・型定義・PostCSS」「TypeScript」に分け、各段階で再インストール・型チェック・ビルド・既存画面の表示を確認する。
 [pnpm 11](https://pnpm.io/blog/releases/11.0)・[pnpm 12](https://github.com/pnpm/pnpm/releases/tag/v12.0.0)の変更点に従い、設定の配置、Docker・開発手順とのバージョン統一、PostCSSの上書き設定を確認する。
@@ -137,7 +137,7 @@ Next.js 16.3.8は既定でCLIによる型チェックを使用するため、`ne
 ローカルのmacOS arm64とWeb単体DockerのLinux arm64で、更新前後の型生成・型チェック・ビルド・表示と、更新後のfrozen再インストールを確認した。
 更新後のCLIとNext.jsビルドがそれぞれのプラットフォーム用7.0.2のバイナリーを起動し、意図的な型エラーはローカルの型チェック・ビルドの両方で拒否された。
 Cursorでは公式TypeScript 7拡張とワークスペース内の7.0.2を使用し、TypeScript・TSXの補完・エラー診断・定義への移動を確認した。
-設定と確認手順は[開発手順](local-development.md#cursorでのtypescript-7の型支援)に記録する。
+設定と確認手順は[開発手順](testing.md#cursorでのtypescript-7の型支援)に記録する。
 7系では従来のJavaScriptコンパイラーAPI・言語サービスプラグインを使用できず、Next.js固有のエディタープラグインの診断・補完と、ビルド時の独自の診断表示は利用できない。
 基本の型支援とCLIの型チェックを採用し、この制限を許容する。
 型チェックやビルド全体の速度比較は未測定であり、高速化の倍率は完了判断に含めない。
@@ -152,15 +152,7 @@ pnpmはグローバルに導入した12.8.1を使用し、版指定の正本は�
 pnpmの版を自動切り替えする構成ではないため、指定版の変更時はグローバル版も同期し、不一致は`pmOnFail: error`で検出する。
 `verifyDepsBeforeRun: error`と既存のビルド許可設定も維持する。
 
-2026年10月3日に、PCの既定Node.jsを24.21.0、Homebrew版と`PNPM_HOME`側のpnpmを12.8.1へ更新した。
-npmの既定版11.6.3は維持した。
-当初試行したプロジェクト専用のmise設定・Corepackのshimとキャッシュ・セットアップ補助は、グローバル更新で目的を満たせたため撤去した。
-既存のCursor設定とシェル起動ファイルの変更は不要だった。
-既存miseは脆弱性修正済みの2026.10.0を維持し、uv等の既存用途で利用する。
 準備・通常操作・版の確認は[開発手順](local-development.md#web用のnodejsとpnpm)を参照する。
-
-Dockerの版指定と実行経路は変更していない。
-Linux arm64での型チェック・ビルド・表示は前タスクの検証を参照し、この整理ではDockerを再実行していない。
 
 ### Python
 
@@ -293,7 +285,7 @@ URL・下書きの復元、ローディング、片側失敗、再試行、空�
   診断表示、保存時の整形、任意のlint自動修正を区別して設定・確認し、他言語の既存設定を維持する。
   Oxcを既定のフォーマッターに指定する場合はJavaScript・JSX・TypeScript・TSXの言語別設定とし、全言語へ一括適用しない。
   Markdownの保存時整形と末尾空白の削除を無効にし、Oxfmt導入後も末尾2スペースによる強制改行が残ることを確認する。
-  [Oxlint](https://oxc.rs/docs/guide/usage/linter/editors)・[Oxfmt](https://oxc.rs/docs/guide/usage/formatter/editors)の公式手順を基に連携を確認し、導入後の設定・実行手順を[ローカル開発手順](local-development.md)へ記録する。
+  [Oxlint](https://oxc.rs/docs/guide/usage/linter/editors)・[Oxfmt](https://oxc.rs/docs/guide/usage/formatter/editors)の公式手順を基に連携を確認し、導入後の設定・実行手順を[テストと検証](testing.md#webのlintformatとcursor連携)に記録する。
 - Oxlint 1.87.0・Oxfmt 0.72.0をルートの開発依存とし、共有設定を一つずつ置く。
   保存時のlint自動修正は無効とし、formatはimport・package.jsonキー・Tailwindクラスの並べ替えを行わない。
 - 画面テストはPlaywright 1.63.0のChromiumをWebの開発依存へ置く。
@@ -310,7 +302,7 @@ URL・下書きの復元、ローディング、片側失敗、再試行、空�
 検索・カテゴリ操作・URL状態・取得方針はPhase 6-4で設計し、上記の設計と[公開APIの契約](requirements.md#26-api)に沿ってPhase 6-7〜6-10で実装した。
 Phase 6-11では実APIの連続操作と応答制御の自動確認を実施した。
 本人確認で受けたUI調整と記事リンクの別画面化を反映し、条件保持を含む最終再確認を問題なしで終えた。
-検証結果と残る範囲は[結合確認の記録](local-development.md#phase-6-11の結合確認と文書点検)を参照する。
+検証結果と残る範囲は[結合確認の記録](testing.md#phase-6-11の結合確認と文書点検)を参照する。
 
 ---
 
@@ -366,9 +358,12 @@ Phase 6-11では実APIの連続操作と応答制御の自動確認を実施し�
   migration・seedを適用したことと、保存済み実データを投入・再分類したことは区別する
   保存済み実データのSupabaseへの投入・再分類と限定配置での動作確認は完了し、[適用・確認状況](supabase-data-import.md#限定配置の適用と確認状況)に確認範囲を記録している
   取得ジョブはRailwayの`fetch-job`に配置し、APIと分けた保存用ロールで差分取得を定期実行する
+  同じDBへ接続する監督CLI同士を排他する
+  取得・保存CLIの直接起動、seed、再分類は排他の対象外なので、同じDBへの書込み作業が重ならないように調整する
+  取得ジョブは失敗時に自動再試行しない
   実行時刻や保存結果の確認は[定期取得ジョブの運用](scheduled-fetch.md)を参照する
 - 実環境の適用revision・記事件数・カテゴリ定義・権限は、変更前に読み取りで確認する
-  限定配置の接続・権限と検証手順は[デプロイ構成と運用計画](deployment.md#限定配置のdb接続)、実データの検証手順は[開発手順](local-development.md#supabaseへ進む条件)を参照する
+  限定配置の接続・権限と検証手順は[デプロイ構成と運用計画](deployment.md#限定配置のdb接続)、実データの検証手順は[開発手順](data-operations.md#supabaseへ進む条件)を参照する
 - Data APIは利用せず、`anon`・`authenticated`が`public.press_releases`のSELECT権限を持たない状態を配置条件とする
   既存テーブル・列の実効権限に加え、新規テーブルへ適用されるデフォルト権限も確認する
   Data APIやSupabase Authの採用時、権限やmigrationの変更時、SupabaseプロジェクトやDBの再作成時、公開前には再確認する
@@ -381,7 +376,6 @@ Phase 6-11では実APIの連続操作と応答制御の自動確認を実施し�
 - ローカルPCから直接接続する場合は `127.0.0.1:5432` を使い、Compose の `db` サービスはこのポートをローカルPCに限定して公開する
 - 通常の保存処理では、`source_url` が既存なら重複登録せずスキップする
 - `source_url` の競合以外の制約違反は失敗として扱い、呼び出し元でトランザクション全体のrollbackを試みる
-- 取得・保存、seed、再分類などの同時実行を制御する排他ロックや自動再試行は実装していない
 - 通常の差分取得では `source_url` の一致だけを確認し、保存済みレコードの内容は更新しない
 - 既存データの修正検知は、通常の差分取得とは分け、メンテナンス用フルスキャンとして MVP後に再検討する
 - 週次フルスキャンや再照合モード、`last_seen_at`、`content_hash`、変更履歴の保存は、実運用で過去データ修正の検知が必要になった時点で検討する

@@ -103,21 +103,15 @@ DB 直接更新でも `updated_at` を必ず更新したい要件が出た時点
 
 ## 実行方針
 
-ローカル PC から直接実行する場合:
+Docker Composeの場合は、[通常の開発手順](local-development.md#docker-compose-で全体を起動する)と同じ `pw_compose` を使用します。
+開発DBのrevisionと既存データを確認し、必要な変更だけを適用します。
 
 ```bash
-cd apps/api
-DATABASE_URL=postgresql+psycopg://presswatch:your-local-postgres-password@127.0.0.1:5432/presswatch uv run alembic upgrade head
-cd ../..
+pw_compose exec api uv run --locked --no-env-file alembic current
+pw_compose exec api uv run --locked --no-env-file alembic upgrade head
 ```
 
-Docker Compose の API コンテナから実行する場合:
-
-```bash
-docker compose --env-file .env -f infra/compose.yml exec api uv run alembic upgrade head
-```
-
-Supabaseへ適用する場合は、[接続手順](local-development.md#supabase-postgresql-へ接続する)で管理接続の`DATABASE_URL`と`PGSSLROOTCERT`を用意し、`sslmode=verify-full`で接続を確認します。
+Supabaseへ適用する場合は、[接続手順](data-operations.md#supabase-postgresql-へ接続する)で管理接続の`DATABASE_URL`と`PGSSLROOTCERT`を用意し、`sslmode=verify-full`で接続を確認します。
 初回適用前は、`public.press_releases`と`public.alembic_version`が未作成であることを確認します。
 初回適用対象のテーブルがすでに存在する場合は、状態を確認せずmigrationを実行しません。
 
@@ -125,14 +119,8 @@ Supabaseへ適用する場合は、[接続手順](local-development.md#supabase-
 限定配置のために既存の固定カテゴリmigrationとseedを適用する場合は、記事0件と想定revisionを確認し、書込み停止後のバックアップ取得・検査と別承認を経て実行します。
 管理接続を使い、API専用ロールの権限と期限を管理処理へ流用しません。
 
-影響するテーブル、制約、インデックスを確認してから、ローカルでは`apps/api`で既存migrationを適用します。
-
-```bash
-uv run alembic upgrade head
-uv run alembic current
-```
-
-Supabaseの場合は、承認した`DATABASE_URL`と`PGSSLROOTCERT`を環境変数で渡し、他の接続設定を除いて実行します。
+Supabaseの管理接続で実行する場合は、接続診断と対象プロジェクトの照合後に、接続手順と同じ `apps/api` のシェルで実行します。
+承認した `DATABASE_URL` と `PGSSLROOTCERT` だけを接続設定として渡し、他の接続設定を除きます。
 
 ```bash
 supabase_alembic() {
@@ -154,21 +142,19 @@ supabase_alembic upgrade head && supabase_alembic current
 永続開発DBには`a51eab6808f3`を適用し、保存済み実データ34,421件の原本を保持したseed・再分類とDB再起動後の保持を確認済みです。
 Supabaseの過去の読み取り診断では`9f2c7a4e1d63`・原本0件でした。
 適用直前に再確認し、想定と異なる状態では続行しません。
-対象、投入・検証・復旧とSupabaseへ進む条件は[永続開発DBで実データを確認する](local-development.md#永続開発dbで実データを確認する)を参照してください。
+対象、投入・検証・復旧とSupabaseへ進む条件は[永続開発DBで実データを確認する](data-operations.md#永続開発dbで実データを確認する)を参照してください。
 実際の `DATABASE_URL`、DB パスワード、プロジェクト識別子はコマンド出力や文書へ記録しません。
 
 Phase 6の分離した接続検証DB`presswatch_api_validation`（`127.0.0.1:55433`）には、既存migrationをhead`a51eab6808f3`まで適用済みです。
 業務4テーブルと`alembic_version`、列・主キー・一意制約・外部キー削除規則・索引を実DBで確認しました。
 停止・再起動後もrevision・定義・分類済み合成データが保持されることを確認しています。
 これは開発DB・Supabaseの適用確認とは別の結果です。
-準備・再利用手順は[Phase 6の接続検証用PostgreSQL 17](local-development.md#phase-6の接続検証用postgresql-17)を参照してください。
+準備・再利用手順は[Phase 6の接続検証用PostgreSQL 17](testing.md#phase-6の接続検証用postgresql-17)を参照してください。
 
 初版 migration 作成時は次の形を基本にし、生成後に内容をレビューする。
 
 ```bash
-cd apps/api
-DATABASE_URL=postgresql+psycopg://presswatch:your-local-postgres-password@127.0.0.1:5432/presswatch uv run alembic revision --autogenerate -m "create press_releases"
-cd ../..
+pw_compose exec api uv run --locked --no-env-file alembic revision --autogenerate -m "create press_releases"
 ```
 
 現時点では`apps/api`にAlembic依存、設定、初版migration、公開日インデックス追加migration、固定カテゴリ3テーブル追加migrationがあり、リポジトリのheadは`a51eab6808f3`である。
