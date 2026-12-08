@@ -330,7 +330,7 @@ class RobotsFetchTest(unittest.TestCase):
                 code, stdout, stderr = _run_cli_raw(*args, '--resume')
                 self.assertEqual(code, 1)
                 self.assertEqual(stdout, '')
-                self.assertIn('disallowed', stderr)
+                self.assertIn('robots check failed', stderr)
                 self.assertEqual(opened.call_count, 1)
                 self.assertTrue(
                     opened.call_args.args[1].full_url.endswith('/robots.txt'),

@@ -302,7 +302,7 @@ class CrawlState:
         if page['status'] in {'saved', 'parsing', 'parsed', 'parse_failed'}:
             html = self._read_valid_page(page)
             if progress is not None:
-                progress(f'reusing saved crawl page: {url}')
+                progress(f"reusing saved crawl page: {page['id']}")
             return html
 
         now = self._now()
@@ -313,10 +313,9 @@ class CrawlState:
         page['updated_at'] = now
         self._touch(now)
         self._write_manifest()
-        if progress is not None:
-            progress(f'fetching crawl page: {url}')
-
         try:
+            if progress is not None:
+                progress(f"fetching crawl page: {page['id']}")
             html = fetcher(url)
         except Exception as exc:
             self._record_failure(page, 'fetch_failed', 'fetch', exc)
@@ -345,7 +344,7 @@ class CrawlState:
         self._touch(now)
         self._write_manifest()
         if progress is not None:
-            progress(f'saved crawl page: {url}')
+            progress(f"saved crawl page: {page['id']}")
         return html
 
     def mark_parsing(self, url: str) -> None:

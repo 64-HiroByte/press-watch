@@ -1,0 +1,121 @@
+"""取得・保存CLIと監督CLIの診断境界の回帰テスト"""
+
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+from press_watch_api.commands import fetch_and_save_env_press as fetch
+
+
+from fetch_cli_subprocess_support import CLI_ENV, full_pipe
+from scraper_subprocess_support import NATIVE_STDERR_MARKER
+
+
+FETCH_CLI_SUPPORT = Path(__file__).with_name('fetch_cli_subprocess_support.py')
+SCRAPER_SUPPORT = Path(__file__).with_name('scraper_subprocess_support.py')
+
+
+class CliDiagnosticBoundaryTest(unittest.TestCase):
+    """OSの実ストリームを使う診断出力の検証"""
+
+    def test_scraper_native_stderr_is_never_forwarded(self) -> None:
+        """子の通常stderrが親のOSレベルのstderrにも現れないこと"""
+        result = subprocess.run(
+            [sys.executable, '-B', str(SCRAPER_SUPPORT), 'check-native-stderr'],
+            env=CLI_ENV, text=True, capture_output=True, timeout=10,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, '')
+        self.assertNotIn(NATIVE_STDERR_MARKER, result.stderr)
+        self.assertEqual(result.stderr, 'progress\n')
+
+    def test_python_and_os_stderr_are_discarded_during_entry(self) -> None:
+        """警告・OSの出力を遮断し、アプリの固定診断だけを残すこと"""
+        result = subprocess.run(
+            [sys.executable, '-B', str(FETCH_CLI_SUPPORT), 'emit-diagnostics'],
+            env=CLI_ENV,
+            text=True, capture_output=True, timeout=10,
+        )
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(result.stdout, '')
+        self.assertEqual(
+            result.stderr,
+            'error: target=DATABASE_URL exception=RuntimeError '
+            'reason=database configuration could not be loaded\n',
+        )
+
+    def test_missing_stderr_does_not_redirect_parser_diagnostics_to_stdout(self) -> None:
+        """stderrを閉じた取得CLIは診断に失敗してもstdoutへ書かないこと"""
+        result = subprocess.run(
+            [sys.executable, '-B', '-m', fetch.__name__, '--dummy-private-input'],
+            env=CLI_ENV,
+            preexec_fn=lambda: os.close(2), text=True, stdout=subprocess.PIPE, timeout=10,
+        )
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stdout, '')
+
+    def test_verbose_fetch_exits_when_blocking_stderr_is_full(self) -> None:
+        """実scraperの進捗を転送できない場合はcommitや結果出力の前に終了すること"""
+        fixture = fetch._scraper_package_dir() / 'tests/fixtures/env_press_index_sample.html'
+        with tempfile.TemporaryDirectory() as directory:
+            cache = Path(directory) / 'uv-cache'
+            committed = Path(directory) / 'committed'
+            command = [
+                sys.executable, '-B', str(FETCH_CLI_SUPPORT), 'save-fixture', str(committed),
+                '--from-file', str(fixture), '--verbose',
+            ]
+            environment = {**CLI_ENV, 'PATH': os.environ['PATH'], 'UV_CACHE_DIR': str(cache)}
+            control = subprocess.run(command, env=environment, capture_output=True, timeout=10)
+            self.assertEqual(control.returncode, 0, control.stderr)
+            self.assertGreater(json.loads(control.stdout)['fetched_count'], 0)
+            self.assertIn(b'reading file: --from-file', control.stderr)
+            self.assertTrue(committed.exists())
+            committed.unlink()
+
+            with full_pipe() as stderr:
+                os.set_blocking(stderr, True)
+                result = subprocess.run(
+                    command, env=environment, stdout=subprocess.PIPE, stderr=stderr, timeout=5,
+                )
+                self.assertEqual((result.returncode, result.stdout), (1, b''))
+                self.assertFalse(committed.exists())
+                self.assertTrue(os.get_blocking(stderr))
+
+    def test_unwritable_stdout_reports_committed_result_failure(self) -> None:
+        """commit後に結果を書けない場合は固定の保存済み診断と終了コード1を返すこと"""
+        command = [sys.executable, '-B', str(FETCH_CLI_SUPPORT), 'save-result']
+        with open(os.devnull, 'rb') as stdout:
+            with self.subTest(output='read-only'):
+                result = subprocess.run(
+                    command, env=CLI_ENV, stdout=stdout, stderr=subprocess.PIPE, timeout=10,
+                )
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn(b'database commit succeeded but result output failed', result.stderr)
+        with self.subTest(output='full nonblocking pipe'), full_pipe() as stdout:
+            result = subprocess.run(
+                [sys.executable, '-u', *command[1:]], env=CLI_ENV,
+                stdout=stdout, stderr=subprocess.PIPE, timeout=10,
+            )
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertIn(b'database commit succeeded but result output failed', result.stderr)
+
+    def test_unwritable_stdout_does_not_prevent_commit_when_stderr_is_full(self) -> None:
+        """結果を書けず保存済み診断も届かない場合に、commit後に終了コード1を返すこと"""
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            open(os.devnull, 'rb') as stdout,
+            full_pipe() as stderr,
+        ):
+            committed = Path(directory) / 'committed'
+            command = [sys.executable, '-B', str(FETCH_CLI_SUPPORT), 'save-result', str(committed)]
+            os.set_blocking(stderr, True)
+            result = subprocess.run(
+                command, env=CLI_ENV, stdout=stdout, stderr=stderr, timeout=5,
+            )
+            self.assertEqual(result.returncode, 1)
+            self.assertTrue(committed.exists())
+            self.assertTrue(os.get_blocking(stderr))

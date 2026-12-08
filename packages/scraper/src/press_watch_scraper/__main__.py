@@ -1,14 +1,15 @@
 """スクレイパーパッケージをCLIとして実行する入口"""
 
-import argparse
 from dataclasses import asdict
 import json
-import os
 from pathlib import Path
 import sys
 from time import monotonic, sleep
 
-from ._diagnostics import redact_url_credentials
+from ._cli_diagnostics import (
+    DiagnosticParser, DiscardStream, diagnostic_stream, write_diagnostic, write_text,
+)
+from ._failure_diagnostics import classify_failure
 from .crawl_state import CrawlState, cleanup_crawl_state
 from .env_press import (
     CHARSET,
@@ -27,17 +28,31 @@ from .env_press import (
 
 JSON_OUTPUT_ENCODING = 'utf-8'
 OUTPUT_PARENT_NOT_FOUND_REASON = 'output parent directory does not exist'
-MAX_DIAGNOSTIC_VALUE_LENGTH = 1000
 
 
 def main() -> int:
     """報道発表一覧HTMLを取得または読み込み、解析結果をJSONで出力
 
     Returns:
-        正常終了時の終了コード
+        正常終了時は0、実行時失敗は1
     """
 
-    parser = argparse.ArgumentParser(
+    with diagnostic_stream(sys.argv[1:], sys.stderr) as (arguments, diagnostics):
+        return _run(arguments, diagnostics)
+
+
+def _run(arguments, diagnostics) -> int:
+    """公開引数を検証し、取得結果と固定診断を出力
+
+    Args:
+        arguments: 内部引数を除いたCLI引数
+        diagnostics: 固定診断を出すストリーム
+
+    Returns:
+        成功時は0、実行時失敗は1
+    """
+    parser = DiagnosticParser(
+        diagnostics,
         description='Fetch one Ministry of the Environment press list page.',
     )
     parser.add_argument(
@@ -99,50 +114,50 @@ def main() -> int:
         action='store_true',
         help='Do not write the JSON snapshot to stdout.',
     )
-    args = parser.parse_args()
+    args = parser.parse_args(arguments)
     url_was_explicitly_provided = args.url is not None
 
     archive_month_limit = args.archive_month_limit
     if archive_month_limit is not None and archive_month_limit < 0:
-        parser.error(
+        parser.reject(
             '--archive-month-limit must be greater than or equal to 0.'
         )
     if args.from_file is not None and args.all_archive_months:
-        parser.error('--from-file cannot be used with --all-archive-months.')
+        parser.reject('--from-file cannot be used with --all-archive-months.')
     has_archive_month_limit = (
         archive_month_limit is not None and archive_month_limit > 0
     )
     if args.from_file is not None and has_archive_month_limit:
-        parser.error('--from-file cannot be used with --archive-month-limit.')
+        parser.reject('--from-file cannot be used with --archive-month-limit.')
     if args.all_archive_months and archive_month_limit is not None:
-        parser.error(
+        parser.reject(
             '--archive-month-limit cannot be used with --all-archive-months.'
         )
     if args.known_release_urls_file is not None and not (
         args.all_archive_months or has_archive_month_limit
     ):
-        parser.error(
+        parser.reject(
             '--known-release-urls-file requires '
             '--archive-month-limit greater than 0 or --all-archive-months.'
         )
     if args.resume and args.crawl_state_dir is None:
-        parser.error('--resume requires --crawl-state-dir.')
+        parser.reject('--resume requires --crawl-state-dir.')
     if args.refetch_invalid_pages and not args.resume:
-        parser.error('--refetch-invalid-pages requires --resume.')
+        parser.reject('--refetch-invalid-pages requires --resume.')
     if (
         args.crawl_state_dir is not None
         and args.known_release_urls_file is not None
     ):
-        parser.error(
+        parser.reject(
             '--known-release-urls-file cannot be used with '
             '--crawl-state-dir.'
         )
     if args.crawl_state_dir is not None and args.from_file is not None:
-        parser.error('--from-file cannot be used with --crawl-state-dir.')
+        parser.reject('--from-file cannot be used with --crawl-state-dir.')
     if args.crawl_state_dir is not None and not (
         args.all_archive_months or has_archive_month_limit
     ):
-        parser.error(
+        parser.reject(
             '--crawl-state-dir requires --archive-month-limit greater than 0 '
             'or --all-archive-months.'
         )
@@ -160,69 +175,59 @@ def main() -> int:
             args.no_stdout_json,
         )
     ):
-        parser.error(
+        parser.reject(
             '--cleanup-crawl-state cannot be combined with crawl or output '
             'options.'
         )
     if args.url is None:
         args.url = PRESS_INDEX_URL
     if args.no_stdout_json and args.output is None:
-        parser.error('--no-stdout-json requires --output.')
+        parser.reject('--no-stdout-json requires --output.')
     if (
         args.crawl_state_dir is not None
         and args.output is not None
         and _is_path_within(args.output, args.crawl_state_dir)
     ):
-        parser.error('--output must be outside --crawl-state-dir.')
+        parser.reject('--output must be outside --crawl-state-dir.')
 
-    error_target = (
-        str(args.from_file) if args.from_file is not None else args.url
-    )
+    input_operation = '--from-file' if args.from_file is not None else '--url'
+    error_target = input_operation
 
     if args.cleanup_crawl_state is not None:
-        error_target = str(args.cleanup_crawl_state)
+        error_target = '--cleanup-crawl-state'
         try:
             cleanup_crawl_state(args.cleanup_crawl_state)
         except Exception as exc:
-            _print_runtime_error(error_target, exc)
+            _print_runtime_error(error_target, exc, diagnostics)
             return 1
-        print(
-            'deleted crawl state: '
-            f'{_one_line(str(args.cleanup_crawl_state))}',
-            file=sys.stderr,
-        )
+        write_diagnostic(diagnostics, 'deleted crawl state\n')
         return 0
 
-    # 成功時だけJSONをstdoutへ出す。途中で失敗した場合は、
-    # 途中結果を出さずにstderrと終了コードで失敗を伝える。
+    def progress(message: str) -> None:
+        """詳細表示が有効な場合に取得進捗を通知
+
+        Args:
+            message: 取得処理が組み立てた固定形式の進捗
+        """
+        _print_progress(args.verbose, message, diagnostics)
+
     try:
         if args.output is not None:
-            error_target = str(args.output)
+            error_target = '--output'
             _validate_output_path(args.output)
-            error_target = (
-                str(args.from_file)
-                if args.from_file is not None
-                else args.url
-            )
+            error_target = input_operation
 
         archive_month_limit_value = archive_month_limit or 0
         known_release_urls: tuple[str, ...] = ()
         if args.known_release_urls_file is not None:
-            error_target = str(args.known_release_urls_file)
+            error_target = '--known-release-urls-file'
             known_release_urls = _read_known_release_urls(
                 args.known_release_urls_file,
             )
-            error_target = (
-                str(args.from_file)
-                if args.from_file is not None
-                else args.url
-            )
+            error_target = input_operation
 
         if args.all_archive_months or archive_month_limit_value > 0:
             source_url = args.url
-
-            def progress(message: str) -> None:
-                _print_progress(args.verbose, message)
 
             rate_limiter = _RequestRateLimiter(
                 interval_seconds=REQUEST_INTERVAL_SECONDS,
@@ -232,10 +237,14 @@ def main() -> int:
             )
 
             def network_fetcher(url: str) -> str:
-                nonlocal error_target
+                """巡回で使う間隔制限を適用してページを取得
 
-                # 取得に失敗したとき、stderrへそのURLを表示できるようにする。
-                error_target = url
+                Args:
+                    url: 巡回対象のページURL
+
+                Returns:
+                    取得したページのHTML
+                """
                 return fetch_press_page_html(
                     url,
                     rate_limiter=rate_limiter,
@@ -243,7 +252,7 @@ def main() -> int:
 
             crawl_state: CrawlState | None = None
             if args.crawl_state_dir is not None:
-                error_target = str(args.crawl_state_dir)
+                error_target = '--crawl-state-dir'
                 if args.resume:
                     crawl_state = CrawlState.resume(
                         args.crawl_state_dir,
@@ -259,12 +268,17 @@ def main() -> int:
                         archive_month_limit=archive_month_limit_value,
                         all_archive_months=args.all_archive_months,
                     )
-                error_target = args.url
+                error_target = input_operation
 
             def fetcher(url: str) -> str:
-                nonlocal error_target
+                """保存済みページを再利用し、必要な場合だけ取得
 
-                error_target = url
+                Args:
+                    url: 巡回対象のページURL
+
+                Returns:
+                    再利用または取得したページのHTML
+                """
                 if crawl_state is None:
                     return network_fetcher(url)
                 return crawl_state.load_or_fetch(
@@ -291,7 +305,7 @@ def main() -> int:
             fetched_page_urls = crawl_result.fetched_page_urls
             stop_reason = crawl_result.stop_reason
         elif args.from_file is not None:
-            _print_progress(args.verbose, f'reading file: {args.from_file}')
+            _print_progress(args.verbose, 'reading file: --from-file', diagnostics)
             html = args.from_file.read_text(encoding=CHARSET)
             source_url = str(args.from_file)
             base_url = PRESS_INDEX_URL
@@ -303,9 +317,6 @@ def main() -> int:
             fetched_page_urls: list[str] = []
             stop_reason = None
         else:
-            def progress(message: str) -> None:
-                _print_progress(args.verbose, message)
-
             rate_limiter = _RequestRateLimiter(
                 interval_seconds=REQUEST_INTERVAL_SECONDS,
                 clock=monotonic,
@@ -335,7 +346,7 @@ def main() -> int:
         )
 
         if args.output is not None:
-            error_target = str(args.output)
+            error_target = '--output'
             args.output.write_text(
                 json_output,
                 encoding=JSON_OUTPUT_ENCODING,
@@ -346,7 +357,7 @@ def main() -> int:
             _write_stdout_json(json_output)
         return 0
     except Exception as exc:
-        _print_runtime_error(error_target, exc)
+        _print_runtime_error(error_target, exc, diagnostics)
         return 1
 
 
@@ -452,16 +463,24 @@ def _read_known_release_urls(path: Path) -> tuple[str, ...]:
     )
 
 
-def _print_progress(enabled: bool, message: str) -> None:
+def _print_progress(enabled: bool, message: str, diagnostics) -> None:
     """CLIの進捗メッセージをstderrへ出力
+
+    取得中に出力が失敗した場合は、巡回状態の更新に使えるよう例外を伝える。
 
     Args:
         enabled: 進捗を出力するかどうか
         message: stderrへ出す進捗メッセージ
+        diagnostics: 固定診断先
+
+    Raises:
+        OSError: 書込みまたはflushが失敗した場合
+        AttributeError: 診断先が欠落している場合
+        ValueError: 診断先がすでに閉じている場合
     """
 
     if enabled:
-        print(_one_line(message), file=sys.stderr, flush=True)
+        write_text(diagnostics, f'{message}\n')
 
 
 def _write_stdout_json(json_text: str) -> None:
@@ -471,75 +490,26 @@ def _write_stdout_json(json_text: str) -> None:
         json_text: stdoutへ出す改行付きJSON文字列
     """
 
-    try:
-        sys.stdout.write(json_text)
-        sys.stdout.flush()
-    except BrokenPipeError:
-        _redirect_stdout_after_broken_pipe(sys.stdout)
-        raise
+    write_text(sys.stdout, json_text)
 
 
-def _redirect_stdout_after_broken_pipe(output: object) -> None:
-    """Python終了時のstdout再flushを破棄先へ切り替え
+def _print_runtime_error(target: str, exc: Exception, diagnostics) -> None:
+    """実行時の失敗を安全な分類と操作名で出力
 
     Args:
-        output: JSON出力でBrokenPipeErrorが発生した出力先
+        target: 失敗した操作を表す固定名
+        exc: 分類する例外
+        diagnostics: 固定診断先
     """
-
-    if output is not sys.stdout:
-        return
-
-    try:
-        stdout_fd = output.fileno()
-        devnull_fd = os.open(os.devnull, os.O_WRONLY)
-        try:
-            os.dup2(devnull_fd, stdout_fd)
-        finally:
-            os.close(devnull_fd)
-    except (AttributeError, OSError, TypeError, ValueError):
-        # 元の出力エラーを優先し、破棄先への切り替え失敗で置き換えない。
-        return
-
-
-def _print_runtime_error(target: str, exc: Exception) -> None:
-    """実行時エラーをCLI向けの簡潔な形式でstderrへ出力"""
-
-    # 例外メッセージに改行が含まれても、stderrでは1行で読める形にする。
-    reason = _one_line(str(exc)) or 'no detail'
-    print(
-        (
-            'error: '
-            f'target={_one_line(target)} '
-            f'exception={type(exc).__name__} '
-            f'reason={reason}'
-        ),
-        file=sys.stderr,
-    )
-
-
-def _one_line(value: str) -> str:
-    """CLIの診断値を伏字・表示可能な1行・文字数制限付きで整形
-
-    Args:
-        value: エラーや進捗へ埋め込む文字列
-
-    Returns:
-        URL認証情報を伏せ、制御文字を表示可能な表記へ変換し、
-        最大文字数へ切り詰めた1行文字列
-    """
-
-    redacted_value = redact_url_credentials(value)
-    one_line_value = ' '.join(redacted_value.split())
-    one_line_value = ''.join(
-        character if character.isprintable() else repr(character)[1:-1]
-        for character in one_line_value
-    )
-    if len(one_line_value) > MAX_DIAGNOSTIC_VALUE_LENGTH:
-        return (
-            f'{one_line_value[:MAX_DIAGNOSTIC_VALUE_LENGTH - 3]}...'
-        )
-    return one_line_value
+    label, reason = classify_failure(exc)
+    write_diagnostic(diagnostics, f'error: target={target} exception={label} reason={reason}\n')
 
 
 if __name__ == '__main__':
-    raise SystemExit(main())
+    standard_error = sys.stderr
+    sys.stderr = DiscardStream()
+    try:
+        with diagnostic_stream(sys.argv[1:], standard_error) as (arguments, diagnostics):
+            raise SystemExit(_run(arguments, diagnostics))
+    except OSError:
+        raise SystemExit(1) from None

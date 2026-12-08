@@ -286,6 +286,87 @@ class ScraperCrawlStateCliTest(unittest.TestCase):
             ['parsed', 'parsed', 'parsed'],
         )
 
+    def test_progress_output_failure_records_failed_page_and_allows_resume(self) -> None:
+        """取得の進捗診断が切断されても固定の失敗記録を残し、通常再開できること"""
+        html_by_url = _archive_html_by_url()
+
+        def fetch(url: str, *, rate_limiter: env_press._RequestRateLimiter) -> str:
+            """外部接続を使わず、取得中に実際の間隔制御から進捗を出す
+
+            Args:
+                url: 巡回対象のURL
+                rate_limiter: 取得開始の進捗を通知する間隔制御
+
+            Returns:
+                取得を模擬するHTML
+            """
+            rate_limiter.wait()
+            return html_by_url[url]
+
+        class DisconnectedStderr(io.StringIO):
+            """指定された進捗の書込みから切断を再現する診断先"""
+
+            def __init__(self, disconnect_on: str) -> None:
+                """切断を開始する進捗行の接頭辞を保持
+
+                Args:
+                    disconnect_on: この接頭辞の進捗を出すタイミングで切断する
+                """
+                super().__init__()
+                self.disconnect_on = disconnect_on
+
+            def write(self, message: str) -> int:
+                """最初の切断以降、すべての書込みを拒否
+
+                Args:
+                    message: CLIが出力する進捗または失敗診断
+
+                Returns:
+                    切断前に書き込んだ文字数
+
+                Raises:
+                    BrokenPipeError: 指定の進捗が出力された以降
+                """
+                if message.startswith(self.disconnect_on):
+                    self.close()
+                if self.closed:
+                    raise BrokenPipeError('dummy-private-disconnect')
+                return super().write(message)
+
+        for disconnect_on in ('fetching crawl page:', 'request 1 started'):
+            with self.subTest(progress=disconnect_on), tempfile.TemporaryDirectory() as directory:
+                state_dir = Path(directory) / 'state'
+                arguments = (*_url_args(), *_all_archive_months_args(), *_crawl_state_dir_args(state_dir))
+                stdout = io.StringIO()
+                with (
+                    patch.object(cli.sys, 'argv', _cli_argv(*arguments, *_verbose_args())),
+                    patch.object(cli.sys, 'stdout', stdout),
+                    redirect_stderr(DisconnectedStderr(disconnect_on)),
+                    patch.object(cli, FETCH_PRESS_PAGE_HTML_ATTR, side_effect=fetch),
+                    self.assertRaises(SystemExit) as exit_result,
+                ):
+                    cli.main()
+
+                self.assertEqual(exit_result.exception.code, 1)
+                self.assertEqual(stdout.getvalue(), '')
+                manifest_text = (state_dir / 'manifest.json').read_text(encoding='utf-8')
+                manifest = json.loads(manifest_text)
+                page = manifest['pages'][0]
+                self.assertEqual((manifest['status'], page['status']), ('failed', 'fetch_failed'))
+                self.assertEqual(page['failure']['stage'], 'fetch')
+                self.assertEqual(page['failure']['reason'], 'output pipe closed')
+                self.assertNotIn('dummy-private-disconnect', manifest_text)
+
+                resumed_urls: list[str] = []
+                with patch.object(
+                    cli, FETCH_PRESS_PAGE_HTML_ATTR,
+                    side_effect=_recording_html_fetcher(html_by_url, resumed_urls),
+                ):
+                    resumed = _run_cli(*arguments, *_resume_args())
+                self.assertEqual(resumed['exit_code'], 0)
+                self.assertEqual(resumed_urls[0], EXAMPLE_INDEX_URL)
+                self.assertGreater(resumed['count'], 0)
+
     def test_main_verbose_distinguishes_reused_and_fetched_pages(self) -> None:
         """再開時の保存HTML再利用とページ取得を別の進捗で示すこと"""
 
@@ -328,15 +409,15 @@ class ScraperCrawlStateCliTest(unittest.TestCase):
         self.assertEqual(first_exit_code, 1)
         self.assertEqual(resumed_exit_code, 0)
         self.assertIn(
-            f'reusing saved crawl page: {EXAMPLE_INDEX_URL}',
+            'reusing saved crawl page: index',
             resumed_stderr,
         )
         self.assertIn(
-            f'reusing saved crawl page: {EXAMPLE_MAY_ARCHIVE_URL}',
+            'reusing saved crawl page: archive-0001',
             resumed_stderr,
         )
         self.assertIn(
-            f'fetching crawl page: {EXAMPLE_APRIL_ARCHIVE_URL}',
+            'fetching crawl page: archive-0002',
             resumed_stderr,
         )
 
@@ -410,8 +491,8 @@ class ScraperCrawlStateCliTest(unittest.TestCase):
         self.assertEqual(resumed_payload['exit_code'], 0)
         self.assertEqual(resumed_payload['count'], 2)
 
-    def test_main_reports_reused_page_url_when_reparse_fails(self) -> None:
-        """保存HTMLの再解析失敗時に対象ページURLをstderrへ出すこと"""
+    def test_main_reports_fixed_diagnostic_when_reparse_fails(self) -> None:
+        """保存HTMLの再解析に失敗した場合に固定の操作名をstderrへ出すこと"""
 
         html_by_url = _archive_html_by_url()
         parse_press_releases = env_press.parse_press_releases
@@ -463,9 +544,11 @@ class ScraperCrawlStateCliTest(unittest.TestCase):
         self.assertEqual(resumed_exit_code, 1)
         self.assertEqual(resumed_stdout, '')
         self.assertIn(
-            f'target={EXAMPLE_APRIL_ARCHIVE_URL}',
+            'target=--url',
             resumed_stderr,
         )
+        self.assertNotIn(EXAMPLE_APRIL_ARCHIVE_URL, resumed_stderr)
+        self.assertNotIn('archive parser failed again', resumed_stderr)
         resumed_fetch.assert_not_called()
 
     def test_main_refetches_invalid_page_only_when_explicitly_requested(
@@ -531,7 +614,7 @@ class ScraperCrawlStateCliTest(unittest.TestCase):
         self.assertEqual(initial_payload['exit_code'], 0)
         self.assertEqual(rejected_exit_code, 1)
         self.assertEqual(rejected_stdout, '')
-        self.assertIn('crawl page cannot be reused', rejected_stderr)
+        self.assertIn('crawl state operation failed', rejected_stderr)
         rejected_fetch.assert_not_called()
         self.assertEqual(resumed_exit_code, 0, resumed_stderr)
         self.assertNotEqual(resumed_stdout, '')
@@ -633,7 +716,7 @@ class ScraperCrawlStateCliTest(unittest.TestCase):
         self.assertEqual(exit_code, 1)
         self.assertEqual(stdout, '')
         self.assertIn(
-            'archive page plan does not match crawl state manifest',
+            'crawl state operation failed',
             stderr,
         )
         self.assertEqual(refetched_urls, [EXAMPLE_INDEX_URL])
@@ -698,7 +781,7 @@ class ScraperCrawlStateCliTest(unittest.TestCase):
         self.assertEqual(exit_code, 1)
         self.assertEqual(stdout, '')
         self.assertIn(
-            'archive page plan does not match crawl state manifest',
+            'crawl state operation failed',
             stderr,
         )
         self.assertEqual(refetched_urls, [EXAMPLE_INDEX_URL])
@@ -777,7 +860,7 @@ class ScraperCrawlStateCliTest(unittest.TestCase):
         self.assertEqual(crawl_exit_code, 1)
         self.assertEqual(cleanup_exit_code, 1)
         self.assertEqual(cleanup_stdout, '')
-        self.assertIn('crawl state is not complete', cleanup_stderr)
+        self.assertIn('crawl state operation failed', cleanup_stderr)
         self.assertTrue(manifest_still_exists)
 
     def test_main_refuses_cleanup_when_state_has_unmanaged_file(self) -> None:
@@ -809,7 +892,7 @@ class ScraperCrawlStateCliTest(unittest.TestCase):
 
         self.assertEqual(cleanup_exit_code, 1)
         self.assertEqual(cleanup_stdout, '')
-        self.assertIn('unmanaged crawl state entry', cleanup_stderr)
+        self.assertIn('crawl state operation failed', cleanup_stderr)
         self.assertTrue(manifest_still_exists)
         self.assertTrue(unmanaged_still_exists)
 

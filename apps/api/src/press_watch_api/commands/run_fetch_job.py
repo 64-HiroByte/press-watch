@@ -14,6 +14,8 @@ import subprocess
 import sys
 import time
 
+from ._cli_diagnostics import DiagnosticParser
+
 from sqlalchemy.engine import make_url
 
 from press_watch_api.config import DATABASE_URL_ENV
@@ -387,7 +389,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         expected = (arguments[1], arguments[2]) if len(arguments) == 3 else None
         return _lock_worker(expected)
     from press_watch_api.commands import fetch_and_save_env_press as fetch
-    parser = argparse.ArgumentParser()
+    error_output = sys.stderr
+    parser = DiagnosticParser(error_output)
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument('--prepare-only', action='store_true')
     modes.add_argument('--check-db-only', action='store_true')
@@ -397,23 +400,23 @@ def main(argv: Sequence[str] | None = None) -> int:
     expected_identity = None
     if options.check_db_only:
         if not options.expected_db_user or not options.expected_db_name:
-            parser.error(
+            parser.reject(
                 '--check-db-only requires --expected-db-user and --expected-db-name',
             )
         expected_identity = (options.expected_db_user, options.expected_db_name)
     elif options.expected_db_user is not None or options.expected_db_name is not None:
-        parser.error('identity expectations require --check-db-only')
-    fetch_parser = fetch._build_parser()
+        parser.reject('identity expectations require --check-db-only')
+    fetch_parser = fetch._build_parser(error_output)
     args = fetch_parser.parse_args(rest)
     fetch._validate_args(fetch_parser, args)
     if args.archive_month_limit is not None and args.archive_month_limit < 0:
-        fetch_parser.error('--archive-month-limit must be greater than or equal to 0.')
+        fetch_parser.reject('--archive-month-limit must be greater than or equal to 0.')
     if (
         args.from_file is not None
         and args.archive_month_limit is not None
         and args.archive_month_limit > 0
     ):
-        fetch_parser.error('--from-file cannot be used with --archive-month-limit.')
+        fetch_parser.reject('--from-file cannot be used with --archive-month-limit.')
     if options.prepare_only:
         required_modules = ('psycopg', 'sqlalchemy')
         if (

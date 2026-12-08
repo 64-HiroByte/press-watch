@@ -19,7 +19,7 @@ from urllib.request import (
 from bs4 import BeautifulSoup
 from bs4.element import AttributeValueList, Tag
 
-from ._diagnostics import redact_url_credentials
+from ._url_redaction import redact_url_credentials
 from ._robots import RobotsCheckError, parse_robots
 
 
@@ -113,12 +113,8 @@ class _RequestRateLimiter:
         self._request_count = 0
         self._robots_cache: dict[tuple[str, str, int] | None, RobotFileParser] = {}
 
-    def wait(self, target_url: str = '') -> None:
-        """次のHTTP要求を開始できるまで待機
-
-        Args:
-            target_url: 次に要求を送るURL
-        """
+    def wait(self) -> None:
+        """次のHTTP要求を開始できるまで待機"""
 
         request_number = self._request_count + 1
         while self._last_request_started_at is not None:
@@ -128,7 +124,7 @@ class _RequestRateLimiter:
                 break
             self._notify_progress(
                 f'waiting {remaining_seconds:g}s before request '
-                f'{request_number}: {target_url}'
+                f'{request_number}'
             )
             self._sleeper(remaining_seconds)
 
@@ -141,7 +137,7 @@ class _RequestRateLimiter:
         elapsed_since_first = progress_time - first_request_started_at
         self._notify_progress(
             f'request {request_number} started at '
-            f'+{elapsed_since_first:.3f}s: {target_url}'
+            f'+{elapsed_since_first:.3f}s'
         )
         request_started_at = self._clock()
         if self._first_request_started_at is None:
@@ -190,7 +186,7 @@ class _RateLimitedHTTPHandler(HTTPHandler):
 
         if self._before_request is not None:
             self._before_request(req)
-        self._rate_limiter.wait(req.full_url)
+        self._rate_limiter.wait()
         return self.do_open(http.client.HTTPConnection, req)
 
 
@@ -224,7 +220,7 @@ class _RateLimitedHTTPSHandler(HTTPSHandler):
 
         if self._before_request is not None:
             self._before_request(req)
-        self._rate_limiter.wait(req.full_url)
+        self._rate_limiter.wait()
         return self.do_open(
             http.client.HTTPSConnection,
             req,
@@ -461,6 +457,7 @@ def fetch_press_page_html(
     Raises:
         InvalidFetchUrlError: 取得対象URLが取得条件を満たさない場合
         RobotsCheckError: robotsの禁止または確認不能の場合
+        HTTPError: HTTPエラー。応答は解放済み
     """
 
     try:
@@ -486,14 +483,18 @@ def fetch_press_page_html(
         """
         _check_robots(request, timeout, rate_limiter)
 
-    with _open_same_origin_url(
-        request,
-        timeout,
-        rate_limiter=rate_limiter,
-        before_request=check,
-    ) as response:
-        charset = response.headers.get_content_charset() or CHARSET
-        return response.read().decode(charset, errors='replace')
+    try:
+        with _open_same_origin_url(
+            request,
+            timeout,
+            rate_limiter=rate_limiter,
+            before_request=check,
+        ) as response:
+            charset = response.headers.get_content_charset() or CHARSET
+            return response.read().decode(charset, errors='replace')
+    except HTTPError as exc:
+        exc.close()
+        raise
 
 
 def crawl_press_releases(
@@ -591,7 +592,7 @@ def crawl_press_releases(
         if progress is not None:
             progress(
                 f'archive page {page_number}/{archive_page_count}: '
-                f'{archive_link.url}'
+                f'{archive_link.year:04d}-{archive_link.month:02d}'
             )
         page_releases = _fetch_archive_page_releases(
             archive_link,

@@ -2,7 +2,7 @@ from datetime import UTC, date, datetime
 import io
 import json
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from sqlalchemy import delete, event, select, update
 from sqlalchemy.orm import Session
@@ -100,6 +100,29 @@ class FixedCategoryClassificationIntegrationTest(unittest.TestCase):
             if category_id is not None:
                 session.add(PressReleaseFixedCategory(press_release_id=saved.id, fixed_category_id=category_id))
             session.commit()
+
+    def test_output_failure_after_commit_leaves_saved_rows(self) -> None:
+        """出力失敗後も保存済みの原本・分類を別接続で確認し、再実行は重複扱いとすること"""
+        self._seed()
+        release = _release(1, "大気")
+        collected = CollectedPressReleases("https://example.test/press/", (release,), (), None)
+        output = Mock()
+        output.write.side_effect = BrokenPipeError("dummy-private-output")
+        stderr = io.StringIO()
+        code = main(
+            [], session_factory=self._session, collect_releases=Mock(return_value=collected),
+            stdout=output, stderr=stderr,
+        )
+        self.assertEqual(code, 1)
+        self.assertIn("database commit succeeded but result output failed", stderr.getvalue())
+        self.assertNotIn("dummy-private-output", stderr.getvalue())
+        snapshot = self._snapshot()
+        self.assertEqual(len(snapshot["press_releases"]), 1)
+        self.assertEqual(len(snapshot["press_release_fixed_categories"]), 1)
+        code, stdout, stderr_text = self._run_cli((release,))
+        self.assertEqual((code, stderr_text), (0, ""))
+        self.assertEqual(json.loads(stdout)["skipped_count"], 1)
+        self.assertEqual(self._snapshot(), snapshot)
 
     def test_commits_only_new_classifications_and_preserves_original_values_and_duplicates(self) -> None:
         ids = self._seed()
@@ -205,6 +228,7 @@ class FixedCategoryClassificationIntegrationTest(unittest.TestCase):
         self.assertEqual(len(self._snapshot()["press_release_fixed_categories"]), 1_002)
 
     def test_failure_after_first_classification_insert_rolls_back_both_tables(self) -> None:
+        """分類登録後のDBエラーで原本・分類をrollbackし、固定診断を返すこと"""
         ids = self._seed()
         self._create_existing(ids["other"])
         before = self._snapshot()
@@ -231,13 +255,14 @@ class FixedCategoryClassificationIntegrationTest(unittest.TestCase):
             event.remove(self.engine, "before_cursor_execute", fail_second_classification)
         self.assertEqual((code, stdout), (1, ""))
         self.assertEqual(stderr, (
-            "error: target=https://example.test/press/ "
+            "error: target=--url "
             "exception=IntegrityError reason=database operation failed\n"
         ))
         self.assertEqual(classification_batch_sizes, [1_000, 2])
         self.assertEqual(self._snapshot(), before)
 
     def test_second_original_insert_failure_rolls_back_prior_classifications(self) -> None:
+        """後続の原本登録失敗時に先行登録をrollbackし、元例外を診断に含めないこと"""
         self._seed()
         before = self._snapshot()
         insert_count = 0
@@ -258,11 +283,13 @@ class FixedCategoryClassificationIntegrationTest(unittest.TestCase):
         finally:
             event.remove(self.engine, "before_cursor_execute", fail_second_original)
         self.assertEqual((code, stdout), (1, ""))
-        self.assertIn("fixed original insert failure", stderr)
+        self.assertIn("reason=unexpected failure", stderr)
+        self.assertNotIn("fixed original insert failure", stderr)
         self.assertEqual((insert_count, counts.classification_insert), (2, 1))
         self.assertEqual(self._snapshot(), before)
 
     def test_classifier_failure_in_later_batch_rolls_back_prior_originals_and_results(self) -> None:
+        """後続バッチの分類失敗時に先行登録をrollbackし、元例外を診断に含めないこと"""
         self._seed()
         before = self._snapshot()
         original_classifier = classification.classify_title
@@ -276,7 +303,8 @@ class FixedCategoryClassificationIntegrationTest(unittest.TestCase):
         with patch.object(classification, "classify_title", side_effect=fail_later_title):
             code, stdout, stderr = self._run_cli(releases)
         self.assertEqual((code, stdout), (1, ""))
-        self.assertIn("fixed classifier failure", stderr)
+        self.assertIn("reason=unexpected failure", stderr)
+        self.assertNotIn("fixed classifier failure", stderr)
         self.assertEqual(self._snapshot(), before)
 
 

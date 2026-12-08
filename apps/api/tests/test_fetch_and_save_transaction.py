@@ -9,7 +9,7 @@ from unittest.mock import Mock, patch
 from sqlalchemy.exc import StatementError
 from sqlalchemy.orm import Session
 
-from press_watch_api.commands import fetch_and_save_env_press
+from press_watch_api.commands import _cli_diagnostics, fetch_and_save_env_press
 from press_watch_api.services import (
     fixed_category_classification as classification,
 )
@@ -98,7 +98,7 @@ class FetchAndSaveTransactionTest(unittest.TestCase):
         )
         self.assertEqual((code, stdout.getvalue()), (1, ""))
         self.assertEqual(stderr.getvalue(), (
-            f"error: target={INDEX_URL} "
+            "error: target=--url "
             "exception=FixedCategoryClassificationError "
             "reason=fixed category definitions are not ready\n"
         ))
@@ -264,7 +264,7 @@ class FetchAndSaveTransactionTest(unittest.TestCase):
 
         self.assertEqual(exit_code, 1)
         self.assertEqual(stdout.getvalue(), "")
-        self.assertIn("reason=database unavailable", stderr.getvalue())
+        self.assertIn("reason=unexpected failure", stderr.getvalue())
         session.commit.assert_not_called()
         session.rollback.assert_called_once_with()
         session.close.assert_called_once_with()
@@ -386,8 +386,7 @@ class FetchAndSaveTransactionTest(unittest.TestCase):
         self.assertEqual(exit_code, 1)
         self.assertIn(
             (
-                "reason=database commit succeeded but result output failed: "
-                "output closed"
+                "reason=database commit succeeded but result output failed"
             ),
             stderr.getvalue(),
         )
@@ -485,9 +484,9 @@ class FetchAndSaveTransactionTest(unittest.TestCase):
         lines = stderr.getvalue().splitlines(keepends=True)
         self.assertEqual(len(lines), 2)
         expected = (
-            f"error: target={INDEX_URL} exception=BrokenPipeError "
-            "reason=database commit succeeded but result output failed: "
-            "output closed\n"
+            "error: target=--url exception=BrokenPipeError "
+            "reason=database commit succeeded but result output failed"
+            "\n"
         )
         if lines[0] != expected:
             self.fail("stdoutエラーの既存診断が維持されていません。")
@@ -501,7 +500,7 @@ class FetchAndSaveTransactionTest(unittest.TestCase):
     def test_main_preserves_non_database_error_when_rollback_fails(
         self,
     ) -> None:
-        """rollback失敗時もSQLAlchemy以外の元のエラー理由を維持すること"""
+        """rollback失敗時も直前の固定診断と終了処理の診断を両方残すこと"""
 
         session = Mock(spec=Session)
         session.scalars.side_effect = ValueError("invalid release input")
@@ -518,11 +517,11 @@ class FetchAndSaveTransactionTest(unittest.TestCase):
         lines = stderr.getvalue().splitlines(keepends=True)
         self.assertEqual(len(lines), 2)
         expected = (
-            f"error: target={INDEX_URL} exception=ValueError "
-            "reason=invalid release input\n"
+            "error: target=--url exception=ValueError "
+            "reason=unexpected failure\n"
         )
         if lines[0] != expected:
-            self.fail("SQLAlchemy以外の既存エラー理由が維持されていません。")
+            self.fail("直前の固定診断が維持されていません。")
         _assert_cleanup_error_is_sanitized(
             lines[1], operation="rollback", committed=False,
         )
@@ -598,6 +597,29 @@ class FetchAndSaveTransactionTest(unittest.TestCase):
         session.close.assert_called_once_with()
         self.assertTrue(stderr.write.called)
 
+    def test_main_reports_short_write_after_commit_without_rollback(self) -> None:
+        """部分書込みを保存済みの出力失敗として報告し、rollbackしないこと"""
+        session = Mock(spec=Session)
+        buffer = io.StringIO()
+        stdout = Mock(wraps=buffer)
+        stdout.write.side_effect = lambda message: buffer.write(message[:4])
+        stderr = io.StringIO()
+        with patch.object(
+            fetch_and_save_env_press, 'save_press_releases',
+            return_value=Mock(saved_count=1, skipped_count=0),
+        ):
+            code = main(
+                [], session_factory=Mock(return_value=session),
+                collect_releases=Mock(return_value=_collected_releases()),
+                stdout=stdout, stderr=stderr,
+            )
+        self.assertEqual(code, 1)
+        self.assertEqual(len(buffer.getvalue()), 4)
+        self.assertIn('database commit succeeded but result output failed', stderr.getvalue())
+        session.commit.assert_called_once_with()
+        session.rollback.assert_not_called()
+        session.close.assert_called_once_with()
+
     def test_main_reports_flush_failure_after_commit_without_rollback(
         self,
     ) -> None:
@@ -611,15 +633,14 @@ class FetchAndSaveTransactionTest(unittest.TestCase):
         stdout = Mock()
         # argparseの色表示判定から実際のstdoutと同様に整数のfdを返す。
         stdout.fileno.return_value = 1
+        stdout.write.side_effect = len
         stdout.flush.side_effect = BrokenPipeError("flush failed")
         stderr = io.StringIO()
 
         with (
             patch.object(fetch_and_save_env_press.sys, "stdout", stdout),
-            patch.object(
-                fetch_and_save_env_press,
-                "_redirect_stdout_after_broken_pipe",
-            ) as mock_redirect,
+            patch.object(fetch_and_save_env_press.sys, "__stdout__", stdout),
+            patch.object(_cli_diagnostics, "replace_with_devnull") as mock_redirect,
         ):
             exit_code = main(
                 ["--url", INDEX_URL],
@@ -633,81 +654,30 @@ class FetchAndSaveTransactionTest(unittest.TestCase):
         self.assertEqual(exit_code, 1)
         self.assertIn(
             (
-                "reason=database commit succeeded but result output failed: "
-                "flush failed"
+                "reason=database commit succeeded but result output failed"
+                ""
             ),
             stderr.getvalue(),
         )
         stdout.write.assert_called_once()
         stdout.flush.assert_called_once_with()
-        mock_redirect.assert_called_once_with(stdout)
+        mock_redirect.assert_called_once_with(1)
         session.commit.assert_called_once_with()
         session.rollback.assert_not_called()
         session.close.assert_called_once_with()
 
-    def test_redirect_stdout_after_broken_pipe_replaces_stdout_fd(
-        self,
-    ) -> None:
-        """BrokenPipeError後のstdoutを破棄先へ切り替えること"""
-
-        stdout = Mock()
-        stdout.fileno.return_value = 42
-
+    def test_replace_with_devnull_closes_fd_when_dup2_fails(self) -> None:
+        """標準ストリーム切り替えの失敗時も破棄先FDを閉じること"""
         with (
-            patch.object(fetch_and_save_env_press.sys, "stdout", stdout),
-            patch.object(
-                fetch_and_save_env_press.os,
-                "open",
-                return_value=99,
-            ) as mock_open,
-            patch.object(
-                fetch_and_save_env_press.os,
-                "dup2",
-            ) as mock_dup2,
-            patch.object(
-                fetch_and_save_env_press.os,
-                "close",
-            ) as mock_close,
+            patch.object(_cli_diagnostics.os, "open", return_value=99),
+            patch.object(_cli_diagnostics.os, "dup2", side_effect=OSError) as duplicate,
+            patch.object(_cli_diagnostics.os, "close") as close,
         ):
-            fetch_and_save_env_press._redirect_stdout_after_broken_pipe(stdout)
+            with self.assertRaises(OSError):
+                _cli_diagnostics.replace_with_devnull(42)
 
-        stdout.fileno.assert_called_once_with()
-        mock_open.assert_called_once_with(
-            fetch_and_save_env_press.os.devnull,
-            fetch_and_save_env_press.os.O_WRONLY,
-        )
-        mock_dup2.assert_called_once_with(99, 42)
-        mock_close.assert_called_once_with(99)
-
-    def test_redirect_stdout_after_broken_pipe_closes_fd_when_dup2_fails(
-        self,
-    ) -> None:
-        """stdoutの切り替え失敗時も破棄先のfdを閉じること"""
-
-        stdout = Mock()
-        stdout.fileno.return_value = 42
-
-        with (
-            patch.object(fetch_and_save_env_press.sys, "stdout", stdout),
-            patch.object(
-                fetch_and_save_env_press.os,
-                "open",
-                return_value=99,
-            ),
-            patch.object(
-                fetch_and_save_env_press.os,
-                "dup2",
-                side_effect=OSError("redirect failed"),
-            ) as mock_dup2,
-            patch.object(
-                fetch_and_save_env_press.os,
-                "close",
-            ) as mock_close,
-        ):
-            fetch_and_save_env_press._redirect_stdout_after_broken_pipe(stdout)
-
-        mock_dup2.assert_called_once_with(99, 42)
-        mock_close.assert_called_once_with(99)
+        duplicate.assert_called_once_with(99, 42)
+        close.assert_called_once_with(99)
 
 
 def _run_main_without_exposing_exception_chain(
@@ -762,7 +732,7 @@ def _assert_cleanup_error_is_sanitized(
     """
 
     expected = (
-        f"error: target={INDEX_URL} operation={operation} "
+        f"error: target=--url operation={operation} "
         f"committed={str(committed).lower()} "
         "exception=StatementError reason=database operation failed\n"
     )
@@ -805,7 +775,7 @@ def _assert_database_error_is_sanitized(diagnostic: str) -> None:
     """
 
     expected = (
-        f"error: target={INDEX_URL} "
+        "error: target=--url "
         "exception=StatementError reason=database operation failed\n"
     )
     if diagnostic != expected:

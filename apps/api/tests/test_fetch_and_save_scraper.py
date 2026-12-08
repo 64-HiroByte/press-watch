@@ -1,17 +1,19 @@
 """scraper子プロセスの起動条件、JSON復元、入出力、一時ファイルを検証"""
 
 from datetime import date
-from html import escape
 import io
 import json
+import os
+import subprocess
 from pathlib import Path
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from unittest.mock import MagicMock, Mock, patch
 
-from press_watch_api.commands import fetch_and_save_env_press
+from press_watch_api.commands import _scraper_process, fetch_and_save_env_press
 from press_watch_api.services import (
     fixed_category_classification as classification,
 )
@@ -23,17 +25,15 @@ from press_watch_api.commands.fetch_and_save_env_press import (
 )
 
 from api_test_constants import (
-    DIAGNOSTIC_CREDENTIAL_URL,
-    DIAGNOSTIC_HTML_URL_PREFIX_CASES,
-    DIAGNOSTIC_PASSWORD,
-    DIAGNOSTIC_REDACTED_URL,
-    DIAGNOSTIC_SAFE_URL,
-    DIAGNOSTIC_USERNAME,
-    ENV_ORIGIN_URL,
     ENV_PRESS_INDEX_URL as INDEX_URL,
     ENV_PRESS_RELEASE_URL_1 as SOURCE_URL_1,
     ENV_PRESS_RELEASE_URL_2 as SOURCE_URL_2,
 )
+
+from scraper_subprocess_support import FINAL_ERROR, OUTPUT_SIZE
+
+
+SCRAPER_SUPPORT = Path(__file__).with_name('scraper_subprocess_support.py')
 
 
 class FetchAndSaveScraperTest(unittest.TestCase):
@@ -85,109 +85,38 @@ class FetchAndSaveScraperTest(unittest.TestCase):
             stderr.getvalue(),
         )
         self.assertIn(
-            "validation=non_ascii_character",
+            "reason=invalid press release URL",
             stderr.getvalue(),
         )
-        self.assertIn("URL形式が不正な発表", stderr.getvalue())
-        self.assertIn("href='/press/日本語.html'", stderr.getvalue())
+        self.assertNotIn("URL形式が不正な発表", stderr.getvalue())
+        self.assertNotIn("/press/日本語.html", stderr.getvalue())
         session_factory.assert_not_called()
 
-    def test_main_redacts_multiple_urls_in_actual_scraper_diagnostic(self) -> None:
-        """実scraper子プロセスの複数URLを伏せ、拒否理由を保持し保存を開始しないこと"""
-
-        for title in (
-            f"url='{DIAGNOSTIC_SAFE_URL}' href='{DIAGNOSTIC_CREDENTIAL_URL}'",
-            f"{DIAGNOSTIC_SAFE_URL} ({DIAGNOSTIC_CREDENTIAL_URL})",
-            f"{DIAGNOSTIC_SAFE_URL} [{DIAGNOSTIC_CREDENTIAL_URL}]",
-            f"{DIAGNOSTIC_SAFE_URL} {{{DIAGNOSTIC_CREDENTIAL_URL}}}",
-            f"{DIAGNOSTIC_SAFE_URL} href:'{DIAGNOSTIC_CREDENTIAL_URL}'",
-            f"{DIAGNOSTIC_SAFE_URL} 参照:({DIAGNOSTIC_CREDENTIAL_URL})",
-            f'{{"url":"{DIAGNOSTIC_SAFE_URL}","href":"{DIAGNOSTIC_CREDENTIAL_URL}"}}',
-            f"['{DIAGNOSTIC_SAFE_URL}','{DIAGNOSTIC_CREDENTIAL_URL}']",
-            f'{{"{DIAGNOSTIC_SAFE_URL}":"{DIAGNOSTIC_CREDENTIAL_URL}"}}',
-            f'{{"msg":"failed {DIAGNOSTIC_SAFE_URL}","href":"{DIAGNOSTIC_CREDENTIAL_URL}"}}',
-            f'''['{{"url":"{DIAGNOSTIC_SAFE_URL}","href":"{DIAGNOSTIC_CREDENTIAL_URL}"}}']''',
-            f'''['{{"msg":"failed {DIAGNOSTIC_SAFE_URL}","href":"{DIAGNOSTIC_CREDENTIAL_URL}"}}']''',
-            fr'{{"payload":"{{\"url\":\"{DIAGNOSTIC_SAFE_URL}\",\"href\":\"{DIAGNOSTIC_CREDENTIAL_URL}\"}}"}}',
-            fr'["{{\"msg\":\"failed {DIAGNOSTIC_SAFE_URL}\",\"href\":\"{DIAGNOSTIC_CREDENTIAL_URL}\"}}"]',
-            fr'"{{\"msg\":\"failed {DIAGNOSTIC_SAFE_URL}\",\"href\":\"{DIAGNOSTIC_CREDENTIAL_URL}\"}}"',
-            f'["failed {DIAGNOSTIC_SAFE_URL}","{DIAGNOSTIC_CREDENTIAL_URL}"]',
+    def test_actual_scraper_argument_errors_reach_parent_without_verbose(self) -> None:
+        """公開引数の解析中と解析後の拒否で固定理由を受け取り、保存しないこと"""
+        fixture = (
+            fetch_and_save_env_press._scraper_package_dir()
+            / "tests/fixtures/env_press_index_sample.html"
+        )
+        for args, reason in (
+            (["--archive-month-limit", "-1"], "must be greater than or equal to 0"),
+            (["--from-file", str(fixture), "--archive-month-limit", "1"],
+             "--from-file cannot be used with --archive-month-limit"),
+            (["--url=--DUMMY_ARG", "--from-file", str(fixture)], "invalid arguments"),
         ):
-            with self.subTest(title=title), tempfile.TemporaryDirectory() as temp_dir:
-                html = f"""
-                <details class="p-press-release-list__block">
-                  <span class="p-press-release-list__heading">2026年05月01日発表</span>
-                  <a href="/press/invalid path" class="c-news-link__link">{escape(title)}</a>
-                </details>
-                """
-                session_factory = Mock()
+            with self.subTest(reason=reason):
                 stdout, stderr = io.StringIO(), io.StringIO()
-                html_path = Path(temp_dir) / "invalid-release-url.html"
-                html_path.write_text(html, encoding="utf-8")
-                exit_code = main(
-                    ["--from-file", str(html_path)],
-                    session_factory=session_factory,
-                    stdout=stdout,
-                    stderr=stderr,
-                )
-
-                self.assertEqual(exit_code, 1)
-                self.assertEqual(stdout.getvalue(), "")
-                session_factory.assert_not_called()
-                self.assertNotIn(DIAGNOSTIC_USERNAME, stderr.getvalue())
-                self.assertNotIn(DIAGNOSTIC_PASSWORD, stderr.getvalue())
-                self.assertIn(DIAGNOSTIC_SAFE_URL, stderr.getvalue())
-                self.assertIn(DIAGNOSTIC_REDACTED_URL, stderr.getvalue())
-                self.assertIn("validation=unsafe_character", stderr.getvalue())
-                self.assertIn("title=", stderr.getvalue())
-                self.assertIn("href='/press/invalid path'", stderr.getvalue())
-
-    def test_main_redacts_split_url_prefix_rejected_by_actual_scraper(self) -> None:
-        """分断URLを実scraperで拒否し、認証情報だけを伏せてパスと項目を保ちSessionを作らないこと"""
-
-        title = "review@example.org の調査"
-        suffix = "host/path=//tag@item?email=a@b.test#tag@item"
-        for prefix, expected_prefix in DIAGNOSTIC_HTML_URL_PREFIX_CASES:
-            if prefix == expected_prefix:
-                continue
-            for credentials in ("", f"{DIAGNOSTIC_USERNAME}:{DIAGNOSTIC_PASSWORD}@"):
-                href = f"{prefix}{credentials}{suffix}"
-                expected_credentials = "[redacted]@" if credentials else ""
-                expected_href = f"{expected_prefix}{expected_credentials}{suffix}"
                 with (
-                    self.subTest(prefix=prefix, credentials=bool(credentials)),
-                    tempfile.TemporaryDirectory() as temp_dir,
+                    patch.object(fetch_and_save_env_press, "_load_known_release_urls", return_value=()),
+                    patch.object(fetch_and_save_env_press, "save_press_releases") as save,
                 ):
-                    html = f"""
-                    <details class="p-press-release-list__block">
-                      <span class="p-press-release-list__heading">2026年05月01日発表</span>
-                      <a href="{escape(href, quote=True)}" class="c-news-link__link">{title}</a>
-                    </details>
-                    """
-                    html_path = Path(temp_dir) / "split-url-prefix.html"
-                    html_path.write_text(html, encoding="utf-8")
-                    session_factory = Mock()
-                    stdout, stderr = io.StringIO(), io.StringIO()
-                    exit_code = main(
-                        ["--from-file", str(html_path)],
-                        session_factory=session_factory,
-                        stdout=stdout,
-                        stderr=stderr,
-                    )
-
-                    self.assertEqual(exit_code, 1)
-                    self.assertEqual(stdout.getvalue(), "")
-                    session_factory.assert_not_called()
-                    self.assertIn("validation=unsafe_character", stderr.getvalue())
-                    self.assertIn(f"page_url={INDEX_URL!r}", stderr.getvalue())
-                    self.assertIn(f"title={title!r}", stderr.getvalue())
-                    self.assertIn(f"href='{expected_href}'", stderr.getvalue())
-                    self.assertEqual(
-                        stderr.getvalue().count("[redacted]"), int(bool(credentials)),
-                    )
-                    self.assertEqual(len(stderr.getvalue().splitlines()), 1)
-                    self.assertNotIn(DIAGNOSTIC_USERNAME, stderr.getvalue())
-                    self.assertNotIn(DIAGNOSTIC_PASSWORD, stderr.getvalue())
+                    code = main(args, session_factory=Mock(), stdout=stdout, stderr=stderr)
+                self.assertEqual(code, 1)
+                self.assertEqual(stdout.getvalue(), "")
+                self.assertIn("scraper command failed: exit_code=2 stderr=error: ", stderr.getvalue())
+                self.assertIn(reason, stderr.getvalue())
+                self.assertNotIn("DUMMY_ARG", stderr.getvalue())
+                save.assert_not_called()
 
     def test_parse_scraper_snapshot_restores_releases(self) -> None:
         """scraperのJSONから日付・カテゴリを含む取得結果を復元すること"""
@@ -309,87 +238,6 @@ class FetchAndSaveScraperTest(unittest.TestCase):
         self.assertNotIn("DATABASE_URL", env)
         self.assertNotIn("API_TOKEN", env)
 
-    def test_collect_releases_from_scraper_cli_reports_subprocess_error(
-        self,
-    ) -> None:
-        """子プロセスのURL拒否診断から取得元と@を含むタイトルを保持すること"""
-
-        from press_watch_api.commands import fetch_and_save_env_press
-
-        completed = Mock(
-            returncode=1,
-            stdout="",
-            stderr=(
-                "error: target=fixture "
-                "exception=InvalidPressReleaseUrlError "
-                "reason=invalid press release URL: "
-                "validation=non_ascii_character "
-                f"page_url='{ENV_ORIGIN_URL}' "
-                "title='review@example.org の調査結果' "
-                "href='/press/日本語.html'\n"
-            ),
-        )
-        args = Mock(
-            url=INDEX_URL,
-            from_file=None,
-            archive_month_limit=None,
-            all_archive_months=False,
-            verbose=False,
-        )
-
-        with patch.object(
-            fetch_and_save_env_press,
-            "_run_scraper_process",
-            return_value=completed,
-        ):
-            with self.assertRaises(RuntimeError) as raised:
-                fetch_and_save_env_press._collect_releases_from_scraper_cli(
-                    args,
-                    io.StringIO(),
-                    (),
-                )
-
-        message = str(raised.exception)
-        self.assertIn("scraper command failed: exit_code=1", message)
-        self.assertIn("InvalidPressReleaseUrlError", message)
-        self.assertIn("validation=non_ascii_character", message)
-        self.assertIn(f"page_url='{ENV_ORIGIN_URL}'", message)
-        self.assertIn("title='review@example.org の調査結果'", message)
-        self.assertIn("href='/press/日本語.html'", message)
-
-    def test_collect_releases_keeps_final_error_after_long_progress(
-        self,
-    ) -> None:
-        """長い進捗の末尾にある子プロセス失敗理由を保持すること"""
-
-        final_reason = "final fetch failure"
-        completed = Mock(
-            returncode=1,
-            stdout="",
-            stderr=("progress line\n" * 200) + f"error: {final_reason}\n",
-        )
-        args = Mock(
-            url=INDEX_URL,
-            from_file=None,
-            archive_month_limit=None,
-            all_archive_months=False,
-            verbose=True,
-        )
-
-        with patch.object(
-            fetch_and_save_env_press,
-            "_run_scraper_process",
-            return_value=completed,
-        ):
-            with self.assertRaises(RuntimeError) as raised:
-                fetch_and_save_env_press._collect_releases_from_scraper_cli(
-                    args,
-                    io.StringIO(),
-                    (),
-                )
-
-        self.assertIn(final_reason, str(raised.exception))
-
     def test_collect_releases_forwards_verbose_stderr_on_success(self) -> None:
         """verbose時は子プロセス終了前にscraper進捗を転送すること"""
 
@@ -405,7 +253,7 @@ class FetchAndSaveScraperTest(unittest.TestCase):
                     "stop_reason": None,
                 }
             ),
-            stderr=f"fetching page: {INDEX_URL}\n",
+            stderr="fetching page: index\n",
         )
         args = Mock(
             url=INDEX_URL,
@@ -415,6 +263,7 @@ class FetchAndSaveScraperTest(unittest.TestCase):
             verbose=True,
         )
         progress_forwarded = threading.Event()
+        deadline = time.monotonic() + 3
 
         class ProgressOutput(io.StringIO):
             """進捗書き込みを偽子プロセスへ通知する出力先"""
@@ -439,8 +288,24 @@ class FetchAndSaveScraperTest(unittest.TestCase):
                 return self.returncode
 
             def wait(self, timeout: float | None = None) -> int:
+                """進捗が転送された時点で模擬子の成功を返す
+
+                Args:
+                    timeout: 1回の待機に使う秒数
+
+                Returns:
+                    模擬子の終了コード
+
+                Raises:
+                    subprocess.TimeoutExpired: 今回の待機で進捗が転送されなかった場合
+                    AssertionError: 全体の待機期限までに転送されなかった場合
+                """
+                if self.returncode is not None:
+                    return self.returncode
                 if not progress_forwarded.wait(timeout):
-                    raise fetch_and_save_env_press.subprocess.TimeoutExpired(
+                    if time.monotonic() >= deadline:
+                        raise AssertionError('progress was not forwarded before the child exited')
+                    raise subprocess.TimeoutExpired(
                         "scraper",
                         timeout,
                     )
@@ -459,12 +324,12 @@ class FetchAndSaveScraperTest(unittest.TestCase):
 
         with (
             patch.object(
-                fetch_and_save_env_press.subprocess,
+                subprocess,
                 "Popen",
-                return_value=process,
+                side_effect=_spawn_fake_process(process),
             ) as mock_popen,
             patch.object(
-                fetch_and_save_env_press.subprocess,
+                subprocess,
                 "run",
                 return_value=completed,
             ) as mock_run,
@@ -487,6 +352,7 @@ class FetchAndSaveScraperTest(unittest.TestCase):
         """進捗転送失敗時は子プロセスをkillして回収すること"""
 
         progress_failed = threading.Event()
+        deadline = time.monotonic() + 3
 
         class FailingOutput:
             """write時に失敗する進捗出力先"""
@@ -506,7 +372,7 @@ class FetchAndSaveScraperTest(unittest.TestCase):
                 return super().read(*args, **kwargs)
 
         class FakeProcess:
-            """kill後にだけ終了する偽子プロセス"""
+            """停止を受けるか、テストの待機期限に達すると終了する模擬プロセス"""
 
             def __init__(self) -> None:
                 self.stdout = WaitingStdout("{}")
@@ -516,11 +382,21 @@ class FetchAndSaveScraperTest(unittest.TestCase):
                 self.kill_calls = 0
 
             def wait(self, timeout: float | None = None) -> int:
-                if self.kill_calls == 0:
-                    raise fetch_and_save_env_press.subprocess.TimeoutExpired(
-                        "scraper",
-                        timeout,
-                    )
+                """強制停止かテスト全体の待機期限まで模擬子の終了を待つ
+
+                Args:
+                    timeout: 1回の待機に使う秒数
+
+                Returns:
+                    模擬子の異常終了コード
+
+                Raises:
+                    subprocess.TimeoutExpired: 模擬子がまだ終了していない場合
+                """
+                if not self.kill_calls:
+                    progress_failed.wait(timeout)
+                    if time.monotonic() < deadline:
+                        raise subprocess.TimeoutExpired("scraper", timeout)
                 self.returncode = 1
                 return 1
 
@@ -532,9 +408,9 @@ class FetchAndSaveScraperTest(unittest.TestCase):
 
         process = FakeProcess()
         with patch.object(
-            fetch_and_save_env_press.subprocess,
+            subprocess,
             "Popen",
-            return_value=process,
+            side_effect=_spawn_fake_process(process),
         ):
             with self.assertRaisesRegex(
                 RuntimeError,
@@ -544,8 +420,8 @@ class FetchAndSaveScraperTest(unittest.TestCase):
                     ["scraper"],
                     cwd=Path("."),
                     env={},
-                    stderr=FailingOutput(),
-                    forward_stderr=True,
+                    progress_output=FailingOutput(),
+                    forward_progress=True,
                 )
 
         self.assertGreaterEqual(process.terminate_calls, 1)
@@ -557,6 +433,7 @@ class FetchAndSaveScraperTest(unittest.TestCase):
         progress_failed = threading.Event()
         release_stdout = threading.Event()
         child_killed = threading.Event()
+        deadline = time.monotonic() + 3
 
         class FailingOutput:
             """進捗の書き込み失敗をイベントで通知する出力先"""
@@ -581,11 +458,21 @@ class FetchAndSaveScraperTest(unittest.TestCase):
                 self.returncode: int | None = None
 
             def wait(self, timeout: float | None = None) -> int:
+                """stdoutの解放とは独立に模擬子の終了を待つ
+
+                Args:
+                    timeout: 1回の待機に使う秒数
+
+                Returns:
+                    強制停止かテスト全体の待機期限に達した場合の終了コード
+
+                Raises:
+                    subprocess.TimeoutExpired: 模擬子がまだ終了していない場合
+                """
                 if not child_killed.is_set():
-                    raise fetch_and_save_env_press.subprocess.TimeoutExpired(
-                        "scraper",
-                        timeout,
-                    )
+                    progress_failed.wait(timeout)
+                    if time.monotonic() < deadline:
+                        raise subprocess.TimeoutExpired("scraper", timeout)
                 self.returncode = 1
                 return 1
 
@@ -607,82 +494,90 @@ class FetchAndSaveScraperTest(unittest.TestCase):
                     ["scraper"],
                     cwd=Path("."),
                     env={},
-                    stderr=FailingOutput(),
-                    forward_stderr=True,
+                    progress_output=FailingOutput(),
+                    forward_progress=True,
                 )
             except BaseException as exc:
                 raised_errors.append(exc)
 
         with patch.object(
-            fetch_and_save_env_press.subprocess,
+            subprocess,
             "Popen",
-            return_value=process,
+            side_effect=_spawn_fake_process(process),
         ):
             worker = threading.Thread(target=run_process)
             worker.start()
             try:
-                killed_before_stdout_eof = child_killed.wait(timeout=0.2)
+                killed_before_stdout_eof = child_killed.wait(timeout=2)
             finally:
                 release_stdout.set()
-                worker.join(timeout=1.0)
+                worker.join(timeout=4)
 
         self.assertTrue(killed_before_stdout_eof)
         self.assertFalse(worker.is_alive())
         self.assertIsInstance(raised_errors[0], RuntimeError)
 
     def test_run_scraper_process_drains_large_stdout_and_stderr(self) -> None:
-        """大量のstdoutとstderrを同時に読み取りデッドロックしないこと"""
+        """大量のstdoutと専用診断を同時に読み取りデッドロックしないこと"""
 
-        output_size = 200_000
         completed = fetch_and_save_env_press._run_scraper_process(
-            [
-                sys.executable,
-                "-c",
-                (
-                    "import sys; "
-                    f"sys.stderr.write('e' * {output_size}); "
-                    "sys.stderr.flush(); "
-                    f"sys.stdout.write('o' * {output_size}); "
-                    "sys.stdout.flush()"
-                ),
-            ],
-            cwd=Path("."),
-            env={"PYTHONUTF8": "1"},
-            stderr=io.StringIO(),
-            forward_stderr=False,
+            [sys.executable, '-B', str(SCRAPER_SUPPORT), 'large-output'],
+            cwd=Path('.'), env={}, progress_output=io.StringIO(), forward_progress=False,
         )
 
         self.assertEqual(completed.returncode, 0)
-        self.assertEqual(len(completed.stdout), output_size)
-        self.assertLessEqual(
-            len(completed.stderr),
-            fetch_and_save_env_press.MAX_DIAGNOSTIC_VALUE_LENGTH + 1,
-        )
+        self.assertEqual(len(completed.stdout), OUTPUT_SIZE)
+        self.assertEqual(completed.stderr, "")
 
-    def test_run_scraper_process_keeps_only_recent_stderr_lines(self) -> None:
-        """stderrを50行以内に収め、古い進捗を除いて末尾の診断を残すこと"""
+    def test_run_scraper_process_keeps_only_fixed_error(self) -> None:
+        """進捗を失敗理由へ付加せず、専用FDの固定エラーを保持すること"""
 
         completed = fetch_and_save_env_press._run_scraper_process(
-            [
-                sys.executable,
-                "-c",
-                (
-                    "import sys; "
-                    "[print(f'progress {index}', file=sys.stderr) "
-                    "for index in range(100)]; "
-                    "print('final error', file=sys.stderr)"
-                ),
-            ],
-            cwd=Path("."),
-            env={"PYTHONUTF8": "1"},
-            stderr=io.StringIO(),
-            forward_stderr=False,
+            [sys.executable, '-B', str(SCRAPER_SUPPORT), 'diagnostic-output'],
+            cwd=Path('.'), env={}, progress_output=io.StringIO(), forward_progress=False,
         )
 
-        stderr_lines = completed.stderr.splitlines()
-        self.assertLessEqual(len(stderr_lines), 50)
-        self.assertNotIn("progress 0", stderr_lines)
-        self.assertEqual(stderr_lines[-1], "final error")
+        self.assertEqual(completed.returncode, 1)
+        self.assertEqual(completed.stderr, FINAL_ERROR)
+
+    def test_reader_start_failure_reaps_child_and_closes_stdout(self) -> None:
+        """1本目・2本目の読取り開始に失敗しても子と起動済みスレッドを回収すること"""
+        for failing_reader in (1, 2):
+            with self.subTest(failing_reader=failing_reader):
+                process = subprocess.Popen(
+                    [sys.executable, '-B', '-c', 'import time; time.sleep(10)'],
+                    stdout=subprocess.PIPE,
+                )
+                original_start = threading.Thread.start
+                started = []
+
+                def start_reader(thread: threading.Thread) -> None:
+                    """指定した番目のreaderの起動を失敗させる
+
+                    Args:
+                        thread: 起動対象の読取りスレッド
+                    """
+                    if len(started) + 1 == failing_reader:
+                        raise RuntimeError('simulated reader start failure')
+                    original_start(thread)
+                    started.append(thread)
+
+                try:
+                    with (
+                        patch.object(threading.Thread, 'start', start_reader),
+                        self.assertRaisesRegex(RuntimeError, 'simulated reader start failure'),
+                    ):
+                        _scraper_process._read_process(process, io.StringIO(), io.StringIO(), False)
+                    self.assertIsNotNone(process.poll())
+                    self.assertTrue(process.stdout.closed)
+                    self.assertTrue(all(not thread.is_alive() for thread in started))
+                finally:
+                    if process.poll() is None:
+                        process.kill()
+                    process.wait(timeout=3)
+                    for thread in started:
+                        thread.join(timeout=3)
+                    process.stdout.close()
 
     def test_run_scraper_process_stops_child_when_interrupted(self) -> None:
         """親プロセス中断時は子プロセスを停止して再送出すること"""
@@ -710,17 +605,17 @@ class FetchAndSaveScraperTest(unittest.TestCase):
 
         process = FakeProcess()
         with patch.object(
-            fetch_and_save_env_press.subprocess,
+            subprocess,
             "Popen",
-            return_value=process,
+            side_effect=_spawn_fake_process(process),
         ):
             with self.assertRaises(KeyboardInterrupt):
                 fetch_and_save_env_press._run_scraper_process(
                     ["scraper"],
                     cwd=Path("."),
                     env={},
-                    stderr=io.StringIO(),
-                    forward_stderr=False,
+                    progress_output=io.StringIO(),
+                    forward_progress=False,
                 )
 
         self.assertEqual(process.terminate_calls, 1)
@@ -809,6 +704,33 @@ class FetchAndSaveScraperTest(unittest.TestCase):
                     )
 
             self.assertFalse(partial_path.exists())
+
+
+def _spawn_fake_process(process):
+    """模擬子の診断を、本物の専用パイプを通して親に渡す
+
+    Args:
+        process: Popenの代わりに返す模擬子プロセス
+
+    Returns:
+        Popenの差し替え用関数
+    """
+    def spawn(_command, *, pass_fds, **_options):
+        """模擬診断を書き込み、設定済みの子を返す
+
+        Args:
+            _command: 子プロセスの実行引数
+            pass_fds: 渡された診断用FD
+            **_options: この模擬では使わない起動設定
+
+        Returns:
+            起動したものとして扱う模擬プロセス
+        """
+        process.args = _command
+        os.write(pass_fds[0], process.stderr.getvalue().encode())
+        return process
+
+    return spawn
 
 
 if __name__ == "__main__":
