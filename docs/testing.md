@@ -19,7 +19,11 @@ cd ../..
 | --- | --- |
 | `test_fetch_and_save_command.py` | 引数検証、DB設定、取得失敗の診断 |
 | `test_fetch_and_save_transaction.py` | Sessionの管理、commit・rollback・close、commit後の出力 |
-| `test_fetch_and_save_scraper.py` | scraperの子プロセス、JSON復元、stdout・stderr、一時ファイル |
+| `test_fetch_and_save_scraper.py` | scraperの子プロセス、JSON復元、結果と専用診断、一時ファイル |
+| `test_cli_diagnostics.py` | 実際のCLI入口での診断、標準ストリームの欠落・切断・詰まり、結果出力の障害 |
+
+APIとscraperのテストでは、テスト本体を各`tests/test_*.py`、共有する補助コードや子プロセスから実行する補助コードを`tests/*_support.py`に置きます。
+HTMLやJSONなどの入力データは`tests/fixtures/`に置きます。
 
 特定のファイルだけ実行する場合も、`discover`にファイル名を指定します。
 
@@ -48,7 +52,7 @@ cd ../..
 | `test_cli_output.py` | 出力保存、進捗、stdout抑制、エラー時の診断と出力ファイルの保持 |
 | `test_cli_crawl_state.py` | 巡回stateの保存、再開、検証、削除 |
 
-共通helperは`cli_test_support.py`に置き、各責務だけで使うhelperはそのテストファイルに残しています。
+共通のCLIテスト補助は`cli_test_support.py`、子プロセスで警告を発生させる補助は`scraper_cli_subprocess_support.py`にあります。
 個別実行では、巡回stateのテストも含めて`discover`にファイル名を指定します。
 
 ```bash
@@ -1206,6 +1210,7 @@ SIGTERM・SIGHUPによる手順用Pythonの終了でも、専用API・DBの停�
 ```bash
 (cd apps/api
 PYTHONPATH=src uv run --locked --no-env-file python -m unittest discover -s tests -p 'test_run_fetch_job.py'
+PYTHONPATH=src uv run --locked --no-env-file python -m unittest discover -s tests -p 'test_cli_diagnostics.py'
 PYTHONPATH=src uv run --locked --no-env-file python -m unittest discover -s tests -p 'test_job_tls.py'
 PYTHONPATH=src uv run --locked --no-env-file python -m press_watch_api.commands.run_fetch_job --prepare-only --archive-month-limit 6)
 ```
@@ -1220,6 +1225,12 @@ Docker・隔離DB・必要イメージやツールの取得は承認範囲を確
 停止監督のプロセス群テストはLinux専用とし、macOSのテスト一覧ではskipする。
 LinuxではSIGTERMを無視する孫プロセスも含めて強制終了・回収を確認する。
 検証済みの依存を備えたLinuxコンテナ上で`test_run_fetch_job.SupervisorTest`を実行する。
+
+CLI診断の回帰テストでは架空の入力値を使います。
+取得プロセスが継承する診断先を実際に満杯にし、監督の期限による停止と回収を確認します。
+監督のstdoutがない場合は、保存済みの固定診断がstderrに届き、結果JSONが混ざらないことを確認します。
+監督の引数エラーでは、満杯のブロッキングパイプをstderrに指定しても終了コード`1`で終了することを確認します。
+取得・保存CLIからscraperを起動するケースでは、同じ満杯のパイプに進捗を転送できない場合に、結果JSONを出さず終了コード`1`で終了することを確認します。
 
 TLS・ロック・最小保存権限・期限のローカル統合検証は、承認後に次を使用する。
 既存の`postgres:17`イメージと、次のコマンドでビルドするローカル検証用jobイメージを使い、ランダム名の一時コンテナとlocalhostの一時ポートを作る。
