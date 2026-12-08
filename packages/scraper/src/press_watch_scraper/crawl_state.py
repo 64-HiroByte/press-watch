@@ -14,7 +14,6 @@ from ._crawl_state_manifest import (
     MANIFEST_VERSION,
     PAGES_DIRECTORY_NAME,
     archive_page_file,
-    failure_reason,
     new_page,
     timestamp,
     utc_now,
@@ -29,6 +28,9 @@ from ._crawl_state_storage import (
     validate_existing_state_directory,
     validate_state_file,
     validated_cleanup_entries,
+)
+from ._failure_diagnostics import (
+    FIXED_FAILURE_DIAGNOSTICS, LEGACY_FAILURE_DIAGNOSTIC, classify_failure,
 )
 from .env_press import (
     ArchiveMonthLink,
@@ -182,6 +184,12 @@ class CrawlState:
             expected_mode=expected_mode,
             expected_limit=expected_limit,
         )
+        for page in manifest_value['pages']:
+            failure = page['failure']
+            if failure is not None:
+                # ページ検証の途中で別ページが再保存される場合も旧自由文を残さない。
+                if (failure['exception'], failure['reason']) not in FIXED_FAILURE_DIAGNOSTICS:
+                    failure['exception'], failure['reason'] = LEGACY_FAILURE_DIAGNOSTIC
         state = cls(
             root,
             manifest_value,
@@ -530,10 +538,11 @@ class CrawlState:
 
         now = self._now()
         page['status'] = status_value
+        label, reason = classify_failure(exc)
         page['failure'] = {
             'stage': stage,
-            'exception': type(exc).__name__,
-            'reason': failure_reason(exc),
+            'exception': label,
+            'reason': reason,
             'occurred_at': now,
         }
         page['updated_at'] = now

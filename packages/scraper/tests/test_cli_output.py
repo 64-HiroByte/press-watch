@@ -276,8 +276,8 @@ class ScraperOutputCliTest(unittest.TestCase):
                 self.assertNotIn(DIAGNOSTIC_USERNAME, stderr)
                 self.assertNotIn(DIAGNOSTIC_PASSWORD, stderr)
 
-    def test_rejected_url_details_survive_parser_cli_and_manifest(self) -> None:
-        """発表・月別URLを拒否し、CLIとmanifestの両方でパスと項目を保ち認証情報を伏せること"""
+    def test_rejected_url_has_a_fixed_reason_in_manifest(self) -> None:
+        """発表・月別URLを拒否し、manifestに固定理由を保存すること"""
 
         title = 'review@example.org の調査'
         suffix = 'host/path=//tag@item?email=a@b.test#tag@item'
@@ -335,17 +335,22 @@ class ScraperOutputCliTest(unittest.TestCase):
                         self.assertEqual(
                             [call.args[0] for call in fetch.call_args_list], list(html_by_url),
                         )
-                        for message in (stderr.strip(), failure['reason']):
-                            self.assertEqual(len(message.splitlines()), 1)
-                            self.assertIn('validation=unsafe_character', message)
-                            self.assertIn(f'page_url={page_url!r}', message)
-                            self.assertIn(field, message)
-                            self.assertIn(f"href='{expected_href}'", message)
-                            self.assertEqual(
-                                message.count('[redacted]'), int(bool(credentials)),
-                            )
-                            self.assertNotIn(DIAGNOSTIC_USERNAME, message)
-                            self.assertNotIn(DIAGNOSTIC_PASSWORD, message)
+                        expected_reason = (
+                            'invalid press release URL'
+                            if kind == 'release' else 'invalid archive month URL'
+                        )
+                        self.assertEqual(failure['reason'], expected_reason)
+                        message = stderr.strip()
+                        self.assertEqual(len(message.splitlines()), 1)
+                        self.assertIn('validation=unsafe_character', message)
+                        self.assertIn(f'page_url={page_url!r}', message)
+                        self.assertIn(field, message)
+                        self.assertIn(f"href='{expected_href}'", message)
+                        self.assertEqual(
+                            message.count('[redacted]'), int(bool(credentials)),
+                        )
+                        self.assertNotIn(DIAGNOSTIC_USERNAME, message)
+                        self.assertNotIn(DIAGNOSTIC_PASSWORD, message)
 
     def test_print_runtime_error_keeps_split_prefix_and_separate_urls(self) -> None:
         """認証なしの分断URLと、改行で分かれた正常URLを診断へ保持すること"""
