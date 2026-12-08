@@ -1,5 +1,6 @@
 """定期取得の準備・TLS・停止監督の検証"""
 
+import fcntl
 import io
 import os
 from pathlib import Path
@@ -14,6 +15,11 @@ from contextlib import redirect_stderr
 from unittest.mock import MagicMock, patch
 
 from press_watch_api.commands import run_fetch_job as job
+
+from fetch_cli_subprocess_support import CLI_ENV, RESULT_MARKER, full_pipe
+
+
+JOB_SUPPORT = Path(__file__).with_name('fetch_job_subprocess_support.py')
 
 
 class JobPreparationTest(unittest.TestCase):
@@ -99,6 +105,19 @@ class JobFailureReportingTest(unittest.TestCase):
             'job reason=supervisor_failed_save_state_unknown exit_code=1',
         )
         self.assertFalse(Path(supervise.call_args.args[1]['PGSSLROOTCERT']).exists())
+
+    def test_main_passes_the_diagnostic_fd_to_supervise(self) -> None:
+        """公開CLIの起動処理が確保済みの診断用FDを監督処理へ渡すこと"""
+        with (
+            tempfile.TemporaryFile(mode='w+') as diagnostics,
+            patch.dict(os.environ, {'PGSSLROOTCERT': '/unused/synthetic-ca.crt'}, clear=True),
+            patch.object(job, 'connection_environment', return_value={}),
+            patch.object(job, 'certificate_environment'),
+            patch.object(job, 'supervise', return_value=0) as supervise,
+        ):
+            self.assertEqual(job.main([], diagnostics=diagnostics), 0)
+            supervise.assert_called_once()
+            self.assertEqual(supervise.call_args.kwargs.get('diagnostic_fd'), diagnostics.fileno())
 
 
 class DiagnosticIdentityTest(unittest.TestCase):
@@ -296,50 +315,10 @@ class SupervisorTest(unittest.TestCase):
         """SIGTERM時に取得プロセスの終了を待ってからロックを解放すること"""
         with tempfile.TemporaryDirectory() as directory:
             started = Path(directory) / 'started'
-            stopped = Path(directory) / 'stopped'
             released = Path(directory) / 'released'
-            worker = f"""
-                import signal
-                import time
-                from pathlib import Path
-
-
-                def stop(*args):
-                    Path({str(stopped)!r}).touch()
-                    raise SystemExit(0)
-
-
-                signal.signal(signal.SIGTERM, stop)
-                Path({str(started)!r}).touch()
-                while True:
-                    time.sleep(0.01)
-            """
-            lock = LOCK_READY + dedent(f"""
-                from pathlib import Path
-
-                Path({str(released)!r}).write_text(
-                    str(Path({str(stopped)!r}).exists())
-                )
-            """)
-            driver = f"""
-                import os
-                import sys
-
-                from press_watch_api.commands.run_fetch_job import supervise
-
-                raise SystemExit(
-                    supervise(
-                        [sys.executable, '-c', {worker!r}],
-                        dict(os.environ),
-                        lock_command=[sys.executable, '-c', {lock!r}],
-                        grace=0.5,
-                    )
-                )
-            """
             process = subprocess.Popen(
-                [sys.executable, '-c', driver],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
+                [sys.executable, '-B', str(JOB_SUPPORT), 'supervise-stop-order', directory],
+                env=CLI_ENV, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             )
             try:
                 deadline = time.monotonic() + 5
@@ -375,35 +354,51 @@ class SupervisorTest(unittest.TestCase):
         self.assertEqual(code, 124)
         self.assertLess(time.monotonic() - started, 3)
 
+    def test_closed_supervisor_stdout_keeps_commit_diagnostic_separate(self) -> None:
+        """stdout欠落下の保存済み診断がstderrへ届き、結果JSONは混入しないこと"""
+        result = subprocess.run(
+            [sys.executable, '-B', str(JOB_SUPPORT), 'supervise-save'],
+            env=CLI_ENV,
+            preexec_fn=lambda: os.close(1),
+            stderr=subprocess.PIPE, text=True, timeout=10,
+        )
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn('database commit succeeded but result output failed', result.stderr)
+        self.assertNotIn(RESULT_MARKER, result.stderr)
+
+    def test_inherited_diagnostic_pipe_does_not_block_timeout(self) -> None:
+        """取得プロセスが継承したパイプを満杯にしても、監督が期限で回収すること"""
+        with subprocess.Popen(
+            [sys.executable, '-B', str(JOB_SUPPORT), 'supervise-full-pipe'],
+            env=CLI_ENV,
+            stderr=subprocess.PIPE,
+        ) as process:
+            try:
+                self.assertEqual(process.wait(timeout=8), 124)
+                fd = process.stderr.fileno()
+                capacity = fcntl.fcntl(fd, fcntl.F_GETPIPE_SZ)
+                os.set_blocking(fd, False)
+                output = process.stderr.read(capacity)
+                self.assertEqual(output.count(b'x'), capacity)
+                self.assertEqual(os.read(fd, 1), b'')
+            finally:
+                if process.poll() is None:
+                    process.terminate()
+                    try:
+                        process.wait(timeout=2)
+                    except subprocess.TimeoutExpired:
+                        process.kill()
+                        process.wait()
+
     def test_supervisor_diagnostic_with_full_stderr_does_not_block_exit(self) -> None:
         """監督自身のstderrが満杯でも終了時のフラッシュ待ちを起こさないこと"""
-        driver = '''
-            import os
-            import fcntl
-
-            from press_watch_api.commands.run_fetch_job import _report
-
-            flags = fcntl.fcntl(2, fcntl.F_GETFL)
-            fcntl.fcntl(2, fcntl.F_SETFL, flags | os.O_NONBLOCK)
-            try:
-                while True:
-                    os.write(2, b'x' * 4096)
-            except BlockingIOError:
-                pass
-            fcntl.fcntl(2, fcntl.F_SETFL, flags)
-            _report('timeout', 124)
-        '''
-        process = subprocess.Popen(
-            [sys.executable, '-c', driver],
-            stderr=subprocess.PIPE,
-        )
-        try:
-            self.assertEqual(process.wait(timeout=1), 0)
-        finally:
-            if process.poll() is None:
-                process.kill()
-                process.wait()
-            process.stderr.close()
+        with full_pipe() as stderr:
+            os.set_blocking(stderr, True)
+            result = subprocess.run(
+                [sys.executable, '-B', str(JOB_SUPPORT), 'report-timeout'],
+                env=CLI_ENV, stderr=stderr, timeout=5,
+            )
+        self.assertEqual(result.returncode, 0)
 
     def test_forced_lock_cleanup_is_not_reported_as_success(self) -> None:
         """ロック接続の終了が詰まる場合は強制終了し、通常成功に数えないこと"""

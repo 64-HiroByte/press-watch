@@ -22,6 +22,21 @@ SCRAPER_SUPPORT = Path(__file__).with_name('scraper_subprocess_support.py')
 class CliDiagnosticBoundaryTest(unittest.TestCase):
     """OSの実ストリームを使う診断出力の検証"""
 
+    def test_argument_diagnostics_do_not_repeat_input(self) -> None:
+        """両CLIの未認識引数を安全な診断と終了コード2で拒否すること"""
+        for command in ('fetch_and_save_env_press', 'run_fetch_job'):
+            with self.subTest(command=command):
+                result = subprocess.run(
+                    [sys.executable, '-B', '-m',
+                     f'press_watch_api.commands.{command}', '--dummy-private-input'],
+                    env=CLI_ENV,
+                    text=True, capture_output=True, timeout=10,
+                )
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertEqual(result.stdout, '')
+                self.assertIn('error:', result.stderr)
+                self.assertNotIn('dummy-private-input', result.stderr)
+
     def test_scraper_native_stderr_is_never_forwarded(self) -> None:
         """子の通常stderrが親のOSレベルのstderrにも現れないこと"""
         result = subprocess.run(
@@ -57,6 +72,52 @@ class CliDiagnosticBoundaryTest(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 1)
         self.assertEqual(result.stdout, '')
+
+    def test_help_write_failure_uses_exit_code_one(self) -> None:
+        """ヘルプ出力の切断を終了コード1で返し、終了時に再flushしないこと"""
+        for command in ('fetch_and_save_env_press', 'run_fetch_job'):
+            with self.subTest(command=command):
+                reader, writer = os.pipe()
+                os.close(reader)
+                with os.fdopen(writer, 'wb') as stdout:
+                    result = subprocess.run(
+                        [sys.executable, '-B', '-m',
+                         f'press_watch_api.commands.{command}', '--help'],
+                        env=CLI_ENV,
+                        stdout=stdout, stderr=subprocess.PIPE, timeout=10,
+                    )
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertEqual(result.stderr, b'')
+
+    def test_full_nonblocking_pipe_rejects_argument_diagnostic_and_help(self) -> None:
+        """満杯の出力先への引数診断とヘルプは終了コード1を返すこと"""
+        for command in ('fetch_and_save_env_press', 'run_fetch_job'):
+            entry = [sys.executable, '-B', '-u', '-m', f'press_watch_api.commands.{command}']
+            with self.subTest(command=command, output='stderr'), full_pipe() as stderr:
+                result = subprocess.run(
+                    [*entry, '--dummy-private-input'], env=CLI_ENV,
+                    stdout=subprocess.PIPE, stderr=stderr, timeout=10,
+                )
+                self.assertEqual((result.returncode, result.stdout), (1, b''))
+            with self.subTest(command=command, output='stdout'), full_pipe() as stdout:
+                result = subprocess.run(
+                    [*entry, '--help'], env=CLI_ENV,
+                    stdout=stdout, stderr=subprocess.PIPE, timeout=10,
+                )
+                self.assertEqual((result.returncode, result.stderr), (1, b''))
+
+    def test_supervisor_argument_diagnostic_does_not_wait_for_full_blocking_stderr(self) -> None:
+        """監督用・取得用のどちらの引数診断も満杯のstderrを待たず終了すること"""
+        command = [sys.executable, '-B', '-m', 'press_watch_api.commands.run_fetch_job']
+        for option in ('--expected-db-name', '--dummy-private-input'):
+            with self.subTest(option=option), full_pipe() as stderr:
+                os.set_blocking(stderr, True)
+                result = subprocess.run(
+                    [*command, option], env=CLI_ENV,
+                    stdout=subprocess.PIPE, stderr=stderr, timeout=5,
+                )
+                self.assertEqual((result.returncode, result.stdout), (1, b''))
+                self.assertTrue(os.get_blocking(stderr))
 
     def test_verbose_fetch_exits_when_blocking_stderr_is_full(self) -> None:
         """実scraperの進捗を転送できない場合はcommitや結果出力の前に終了すること"""

@@ -1,10 +1,8 @@
 """定期取得のTLS・DB排他・時間上限とプロセス群の停止監督"""
 
-import argparse
 from collections.abc import Mapping, Sequence
 import ctypes
 import importlib.util
-import fcntl
 import io
 import os
 import signal
@@ -14,7 +12,7 @@ import subprocess
 import sys
 import time
 
-from ._cli_diagnostics import DiagnosticParser
+from ._cli_diagnostics import DiagnosticParser, process_diagnostics, write_nonblocking
 
 from sqlalchemy.engine import make_url
 
@@ -83,25 +81,23 @@ def connection_environment(environment: Mapping[str, str]) -> dict[str, str]:
     return env
 
 
-def _report(reason: str, code: int) -> None:
+def _report(reason: str, code: int, diagnostic_fd: int | None = None) -> None:
     """停止監督を待たせず、秘密値を含まない結果をstderrへ出力
 
     Args:
         reason: 固定の終了理由
         code: プロセス終了コード
+        diagnostic_fd: 確保済み診断先。Noneは呼出し元のstderrを使う
     """
     message = f'job reason={reason} exit_code={code}\n'
-    if isinstance(sys.stderr, io.StringIO):
+    if diagnostic_fd is None and sys.stderr is None:
+        return
+    if diagnostic_fd is None and isinstance(sys.stderr, io.StringIO):
         sys.stderr.write(message)
         return
     try:
-        descriptor = sys.stderr.fileno()
-        flags = fcntl.fcntl(descriptor, fcntl.F_GETFL)
-        try:
-            fcntl.fcntl(descriptor, fcntl.F_SETFL, flags | os.O_NONBLOCK)
-            os.write(descriptor, message.encode('utf-8'))
-        finally:
-            fcntl.fcntl(descriptor, fcntl.F_SETFL, flags)
+        descriptor = sys.stderr.fileno() if diagnostic_fd is None else diagnostic_fd
+        write_nonblocking(descriptor, message)
     except (OSError, ValueError):
         pass
 
@@ -117,9 +113,13 @@ def _lock_worker(expected_identity: tuple[str, str] | None = None) -> int:
     """
     import psycopg
 
-    channel = socket.socket(fileno=int(os.environ['PRESSWATCH_LOCK_FD']))
-    channel.settimeout(HEARTBEAT_SECONDS)
+    channel = None
     try:
+        fd = int(os.environ['PRESSWATCH_LOCK_FD'])
+        if fd < 3:
+            return 1
+        channel = socket.socket(fileno=fd)
+        channel.settimeout(HEARTBEAT_SECONDS)
         url = make_url(os.environ[DATABASE_URL_ENV])
         with psycopg.connect(
             host=url.host,
@@ -157,12 +157,14 @@ def _lock_worker(expected_identity: tuple[str, str] | None = None) -> int:
                     channel.send(b'alive')
     except Exception:
         try:
-            channel.send(b'failed')
+            if channel is not None:
+                channel.send(b'failed')
         except OSError:
             pass
         return 1
     finally:
-        channel.close()
+        if channel is not None:
+            channel.close()
 
 
 def _signal_group(process: subprocess.Popen, number: int) -> None:
@@ -211,6 +213,7 @@ def supervise(
     heartbeat_timeout: float = HEARTBEAT_SECONDS + RESPONSE_SECONDS,
     check_only: bool = False,
     expected_identity: tuple[str, str] | None = None,
+    diagnostic_fd: int | None = None,
 ) -> int:
     """DB照会・ログ出力から独立して取得の期限と排他保持を監督
 
@@ -223,6 +226,7 @@ def supervise(
         heartbeat_timeout: ロック保持プロセスからの最大無応答時間
         check_only: ロック取得・解放の確認だけを行うか
         expected_identity: 診断時に同じ接続で照合するロール名・DB名
+        diagnostic_fd: 取得CLIのstderrに渡す診断先。Noneの場合は通常の継承
 
     Returns:
         取得成功0、競合3、期限124、signal130/143、その他の異常1
@@ -253,7 +257,7 @@ def supervise(
         ) != 0:
             for number, handler in previous.items():
                 signal.signal(number, handler)
-            _report('subreaper_failed', 1)
+            _report('subreaper_failed', 1, diagnostic_fd)
             return 1
     parent, child = socket.socketpair(type=socket.SOCK_DGRAM)
     parent.setblocking(False)
@@ -315,6 +319,7 @@ def supervise(
                     env=worker_env,
                     start_new_session=True,
                     stdin=subprocess.DEVNULL,
+                    stderr=diagnostic_fd,
                 )
             if lock_process.poll() is not None:
                 reason = 'lock_lost'
@@ -368,19 +373,21 @@ def supervise(
             signal.signal(number, handler)
     if received_signal and code == 0:
         code, reason = 128 + received_signal, 'interrupted'
-    _report(reason, code)
+    _report(reason, code, diagnostic_fd)
     return code
 
 
-def main(argv: Sequence[str] | None = None) -> int:
+def main(argv: Sequence[str] | None = None, *, diagnostics=None) -> int:
     """準備・接続確認・実取得を区別して監督入口を実行
 
     Args:
         argv: プログラム名を除くCLI引数
+        diagnostics: 確保済みの診断先。Noneの場合は親のstderrを継承
 
     Returns:
         準備・接続確認・取得成功0、引数2、競合3、期限124、signal130/143、他1
     """
+    diagnostic_fd = diagnostics.fileno() if diagnostics is not None else None
     started = time.monotonic()
     arguments = list(sys.argv[1:] if argv is None else argv)
     if arguments[:1] == ['--lock-worker']:
@@ -389,7 +396,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         expected = (arguments[1], arguments[2]) if len(arguments) == 3 else None
         return _lock_worker(expected)
     from press_watch_api.commands import fetch_and_save_env_press as fetch
-    error_output = sys.stderr
+    error_output = diagnostics if diagnostics is not None else sys.stderr
     parser = DiagnosticParser(error_output)
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument('--prepare-only', action='store_true')
@@ -424,9 +431,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             or not shutil.which('uv')
             or not (fetch._scraper_package_dir() / '.venv/bin/python').is_file()
         ):
-            _report('dependencies_missing', 1)
+            _report('dependencies_missing', 1, diagnostic_fd)
             return 1
-        _report('prepared acquisition=false', 0)
+        _report('prepared acquisition=false', 0, diagnostic_fd)
         return 0
     try:
         env = connection_environment(os.environ)
@@ -439,15 +446,22 @@ def main(argv: Sequence[str] | None = None) -> int:
                     fetch_command,
                     env, check_only=options.check_db_only,
                     expected_identity=expected_identity,
+                    diagnostic_fd=diagnostic_fd,
                     timeout=max(0, RUN_SECONDS - (time.monotonic() - started)),
                 )
             except Exception:
                 reason = SUPERVISOR_FAILURE_REASON
     except Exception:
         reason = 'configuration_failed'
-    _report(reason, 1)
+    _report(reason, 1, diagnostic_fd)
     return 1
 
 
 if __name__ == '__main__':
-    raise SystemExit(main())
+    try:
+        with process_diagnostics() as diagnostics:
+            if diagnostics is None:
+                sys.stderr = None
+            raise SystemExit(main(diagnostics=diagnostics))
+    except OSError:
+        raise SystemExit(1) from None
