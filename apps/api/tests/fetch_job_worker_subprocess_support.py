@@ -26,7 +26,19 @@ def hold_lock(scenario: str, record_directory: Path | None = None) -> int:
             channel.send(b'conflict')
             return 0
         channel.send(b'locked')
-        message = channel.recv(100)
+        if scenario == 'lock-with-heartbeat':
+            interval = .6
+            time.sleep(interval)
+            channel.settimeout(interval)
+            while True:
+                channel.send(b'alive')
+                try:
+                    message = channel.recv(100)
+                    break
+                except TimeoutError:
+                    continue
+        else:
+            message = channel.recv(100)
         if message != b'stop':
             return 1
         if scenario == 'stall-lock-release':
@@ -68,10 +80,24 @@ def fill_stderr() -> None:
         os.write(2, b'x' * 65536)
 
 
+def ignore_sigterm_with_child(marker: Path) -> None:
+    """取得プロセスとその子プロセスでSIGTERMを無視し、両方のPIDを記録
+
+    Args:
+        marker: ロック解放時に回収を確認するPIDの記録先
+    """
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    pid = os.fork()
+    if pid:
+        marker.write_text(f'{os.getpid()} {pid}')
+    while True:
+        signal.pause()
+
+
 if __name__ == '__main__':
     scenario, *arguments = sys.argv[1:]
     if scenario in {
-        'hold-lock', 'lock-conflict',
+        'hold-lock', 'lock-conflict', 'lock-with-heartbeat',
         'stall-lock-release', 'interrupt-lock-release',
     }:
         raise SystemExit(hold_lock(scenario, Path(arguments[0]) if arguments else None))
@@ -81,5 +107,7 @@ if __name__ == '__main__':
         fill_stderr()
     elif scenario == 'mark-started':
         Path(arguments[0]).touch()
+    elif scenario == 'ignore-sigterm-with-child':
+        ignore_sigterm_with_child(Path(arguments[0]))
     else:
         raise ValueError(f'unknown worker scenario: {scenario}')

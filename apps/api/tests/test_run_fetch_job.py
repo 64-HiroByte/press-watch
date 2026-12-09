@@ -11,7 +11,6 @@ import tempfile
 import time
 import unittest
 from contextlib import redirect_stderr
-from textwrap import dedent
 from unittest.mock import MagicMock, patch
 
 from press_watch_api.commands import run_fetch_job as job
@@ -293,19 +292,6 @@ class DiagnosticIdentityTest(unittest.TestCase):
         )
 
 
-LOCK_READY = dedent("""
-    import os
-    import socket
-    import time
-
-    s = socket.socket(fileno=int(os.environ['PRESSWATCH_LOCK_FD']))
-    s.send(b'locked')
-    while True:
-        if s.recv(100) == b'stop':
-            break
-""")
-
-
 @unittest.skipUnless(sys.platform == 'linux', 'プロセス群とsubreaperは本番と同じLinuxで検証')
 class SupervisorTest(unittest.TestCase):
     """実DBの代わりに合成ロックプロセスを使う停止監督"""
@@ -336,20 +322,26 @@ class SupervisorTest(unittest.TestCase):
             self.assertFalse(marker.exists())
 
     def test_timeout_and_unresponsive_lock_are_bounded(self) -> None:
-        """取得の時間切れとロック保持プロセスの応答停止を有限時間で止めること"""
-        timeout_cases = ((.4, 10, 124), (10, .4, 1))
-        for timeout, heartbeat, expected in timeout_cases:
-            with self.subTest(expected=expected), redirect_stderr(io.StringIO()):
+        """取得開始後の時間切れとロック保持プロセスから応答がない場合を区別し、取得を停止すること"""
+        timeout_cases = ((.4, 10, 124, 'timeout'), (10, .4, 1, 'lock_unresponsive'))
+        for timeout, heartbeat, expected, reason in timeout_cases:
+            with (
+                self.subTest(reason=reason),
+                tempfile.TemporaryDirectory() as directory,
+                redirect_stderr(io.StringIO()) as stderr,
+            ):
                 started = time.monotonic()
                 code = job.supervise(
-                    [sys.executable, '-c', 'import time\ntime.sleep(60)'],
-                    dict(os.environ),
-                    lock_command=[sys.executable, '-c', LOCK_READY],
+                    [*WORKER_COMMAND, 'wait-for-stop', directory],
+                    CLI_ENV,
+                    lock_command=LOCK_COMMAND,
                     timeout=timeout,
                     heartbeat_timeout=heartbeat,
                     grace=.1,
                 )
                 self.assertEqual(code, expected)
+                self.assertIn(f'job reason={reason} exit_code={expected}\n', stderr.getvalue())
+                self.assertTrue((Path(directory) / 'started').exists(), '取得プロセスが起動していません')
                 self.assertLess(time.monotonic() - started, 3)
 
     def test_sigterm_stops_the_worker_before_releasing_lock(self) -> None:
@@ -421,49 +413,63 @@ class SupervisorTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0)
 
     def test_forced_lock_cleanup_is_not_reported_as_success(self) -> None:
-        """ロック接続の終了が詰まる場合は強制終了し、通常成功に数えないこと"""
-        stalled = LOCK_READY.replace(
-            "if s.recv(100) == b'stop':\n        break",
-            "if s.recv(100) == b'stop':\n        time.sleep(60)",
-        )
-        with redirect_stderr(io.StringIO()):
+        """ロック保持プロセスが終了しない場合は強制終了し、ジョブの失敗を報告すること"""
+        with redirect_stderr(io.StringIO()) as stderr:
             code = job.supervise(
                 [sys.executable, '-c', 'pass'],
-                dict(os.environ),
-                lock_command=[sys.executable, '-c', stalled],
+                CLI_ENV,
+                lock_command=[*WORKER_COMMAND, 'stall-lock-release'],
                 grace=.1,
             )
         self.assertEqual(code, 1)
+        self.assertIn(
+            'job reason=lock_cleanup_forced_save_state_unknown exit_code=1',
+            stderr.getvalue(),
+        )
 
     def test_timeout_reaps_child_and_grandchild_ignoring_sigterm(self) -> None:
-        """SIGTERMを無視する取得・孫プロセスを強制終了し、双方を回収すること"""
+        """SIGTERMを無視する取得プロセスとその子プロセスを、ロックの解放要求前に回収すること"""
         with tempfile.TemporaryDirectory() as directory:
-            marker = Path(directory) / 'grandchild'
-            worker = f'''
-                import os
-                import signal
-                import time
-                from pathlib import Path
+            marker = Path(directory) / 'worker-pids'
+            parent, child = job.socket.socketpair(type=job.socket.SOCK_DGRAM)
+            channel = MagicMock(wraps=parent)
+            reaped_at_release: set[int] = set()
 
-                signal.signal(signal.SIGTERM, signal.SIG_IGN)
-                pid = os.fork()
-                if pid:
-                    Path({str(marker)!r}).write_text(str(pid))
-                while True:
-                    time.sleep(0.1)
-            '''
-            with redirect_stderr(io.StringIO()):
+            def send(message: bytes) -> int:
+                """解放要求を送る時点で、回収済みと確認できたPIDを記録
+
+                Args:
+                    message: ロック保持プロセスへの通知
+
+                Returns:
+                    送信したバイト数
+                """
+                if message == b'stop' and marker.exists():
+                    for pid in map(int, marker.read_text().split()):
+                        try:
+                            os.kill(pid, 0)
+                        except ProcessLookupError:
+                            reaped_at_release.add(pid)
+                return parent.send(message)
+
+            channel.send.side_effect = send
+            with (
+                patch.object(job.socket, 'socketpair', return_value=(channel, child)),
+                redirect_stderr(io.StringIO()),
+            ):
                 code = job.supervise(
-                    [sys.executable, '-c', worker],
-                    dict(os.environ),
-                    lock_command=[sys.executable, '-c', LOCK_READY],
+                    [*WORKER_COMMAND, 'ignore-sigterm-with-child', str(marker)],
+                    CLI_ENV,
+                    lock_command=LOCK_COMMAND,
                     timeout=.5,
                     grace=.1,
                 )
             self.assertEqual(code, 124)
-            descendant = int(marker.read_text())
-            with self.assertRaises(ProcessLookupError):
-                os.kill(descendant, 0)
+            channel.send.assert_called_once_with(b'stop')
+            self.assertEqual(
+                len(reaped_at_release), 2,
+                'ロックの解放を要求する前に両プロセスの回収を確認できませんでした',
+            )
 
     def test_signal_during_lock_cleanup_is_not_reported_as_success(self) -> None:
         """取得完了後のロック解放中に受けたSIGTERMも中断として返すこと"""
@@ -476,23 +482,25 @@ class SupervisorTest(unittest.TestCase):
         self.assertEqual(code, 143)
 
     def test_normal_heartbeat_finishes_before_lock_release(self) -> None:
-        """応答期限内の監視照会中に取得が完了しても通常終了を維持すること"""
-        lock = """
-            import os
-            import socket
-            import time
-
-            s = socket.socket(fileno=int(os.environ['PRESSWATCH_LOCK_FD']))
-            s.send(b'locked')
-            time.sleep(0.6)
-            s.send(b'alive')
-            s.recv(100)
-        """
+        """ロック保持プロセスの次の応答を待つ間に取得が完了しても正常終了すること"""
         with redirect_stderr(io.StringIO()):
             code = job.supervise(
                 [sys.executable, '-c', 'import time\ntime.sleep(0.25)'],
-                dict(os.environ),
-                lock_command=[sys.executable, '-c', lock],
+                CLI_ENV,
+                lock_command=[*WORKER_COMMAND, 'lock-with-heartbeat'],
                 grace=1.5,
             )
         self.assertEqual(code, 0)
+
+    def test_heartbeat_extends_response_deadline(self) -> None:
+        """ロック保持プロセスからの応答で期限が延び、取得を継続できること"""
+        with redirect_stderr(io.StringIO()) as stderr:
+            code = job.supervise(
+                [sys.executable, '-c', 'import time\ntime.sleep(1.6)'],
+                CLI_ENV,
+                lock_command=[*WORKER_COMMAND, 'lock-with-heartbeat'],
+                heartbeat_timeout=1.2,
+                timeout=4,
+            )
+        self.assertEqual(code, 0, stderr.getvalue())
+        self.assertIn('job reason=completed exit_code=0', stderr.getvalue())
