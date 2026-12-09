@@ -31,9 +31,9 @@ robots.txtを毎回確認し、要求開始間隔3秒・HTTP timeout 20秒を維
 記事詳細やPDFは取得しない。
 
 設定変更はfetch-jobだけを対象とする。
-実取得を伴う変更は旧実行の終了とDB保存状態を確認し、次の予定時刻まで45分以上ある時間帯に行う。
+記事の取得を伴う変更は旧実行の終了とDB保存状態を確認し、次の予定時刻まで45分以上ある時間帯に行う。
 Start CommandとCron式は可能なら同じ変更にまとめ、DashboardのDetailsで対象を確認してDeployする。
-個別に変更する場合は、取得しないprepare-onlyのままCronを設定してから実取得コマンドへ切り替える。
+個別に変更する場合は、取得しないprepare-onlyのままCronを設定してから記事を取得するコマンドへ切り替える。
 設定適用でも取得が起動する可能性があるため、追加のRedeployや`cron run`を重ねない。
 配置は固定CLIと送信内容を確認した隔離ディレクトリを使い、配置ID・ソースとイメージの識別情報を実施記録へ残す。
 既存API・Webへの影響を避けるため、全体の`config apply`は使用しない。
@@ -48,7 +48,7 @@ APIロールの権限は拡張せず、Data APIオフ・原本のanon/authentica
 
 DATABASE_URLは`postgresql+psycopg://…/postgres?sslmode=verify-full`形式とし、追加のquery指定は拒否する。
 サービス変数PRESSWATCH_DB_CA_CERTから所有者限定の一時CAファイルを作成する。
-親のPG設定を除去し、子scraperにはDB資格情報を渡さない。
+親プロセスから引き継いだ`PG`で始まる環境変数を除去し、scraperにはDBの認証情報を渡さない。
 新規接続や接続先・資格情報の変更時には次の診断で主体・DB名・TLS・ロック取得を確認し、新規経路の誤CA・誤ホスト拒否も検証する。
 同じ接続条件の正常なCron実行ごとに別途診断は行わない。
 
@@ -56,13 +56,20 @@ DATABASE_URLは`postgresql+psycopg://…/postgres?sslmode=verify-full`形式と�
 /app/.venv/bin/python -m press_watch_api.commands.run_fetch_job --check-db-only --expected-db-user presswatch_fetch_writer --expected-db-name postgres
 ```
 
-手動・再配置・Cronを同じ監督入口に通し、外部HTTPの前にsession advisory lockを非待機取得する。
+手動実行、再配置、Cronのいずれでも、定期取得を管理するコマンド（監督CLI）を起動する。
+監督CLIは外部にHTTPリクエストを送る前に、子プロセスでDBのセッション単位のアドバイザリロックを取得する。
+他のジョブがロックを保持している場合は、解放を待たずに取得を見送る。
 排他は、同じDBへ接続する監督CLI同士に効く。
 取得・保存CLIの直接起動、seed、再分類は対象外なので、対象DBの書込み作業と重ならないよう調整する。
-ロック保持接続を5秒ごとに照会し、応答上限5秒・最大無応答10秒で停止へ進む。
-接続喪失から停止までの短い重複HTTPを完全に防ぐ保証はない。
+ロックを保持する子プロセス（ロック保持プロセス）は、解放要求を5秒待ち、届かなければ同じDB接続で `SELECT 1` を実行する。
+応答を監督CLIへ通知してから、再び解放要求を待つ。
+SQLの実行時間の上限は5秒で、監督CLIはロック保持プロセスから10秒間応答がなければ停止処理に進む。
 実行上限は30分、自動再接続・再試行なし。
-時間切れ・シグナル・ロック異常ではCLI・uv・scraperへSIGTERMを送り、15秒後に残存群を強制終了・回収してからロック接続とCAを片付ける。
+時間切れ・シグナル・ロック異常で取得を停止するときは、監督CLIが取得処理のプロセスグループにSIGTERMを送り、15秒後も残っているプロセスを強制終了する。
+監督CLIは同じグループのプロセスを回収してから、ロック保持プロセスに解放を要求する。
+ロック保持プロセスの終了後に、一時的なCA証明書を削除する。
+DB接続が先に切れると、その時点でロックが失われる。
+取得処理が停止するまでの間は、別のジョブとHTTPリクエストが重複する可能性がある。
 終了猶予30秒は`RAILWAY_DEPLOYMENT_DRAINING_SECONDS=30`で設定できる。
 Outbound IPv6が画面にない場合は固定CLIの`outbound-network ipv6 enable`へproject・environment・serviceを明示して適用する。
 
@@ -178,7 +185,10 @@ archive-schema.sqlではpresswatch_fetch_writerへのGRANTが収録されてい�
 | 記録なし・前回Active | 欠落・前回残存によるスキップを調査 |
 
 45分後は調査・停止判断の目安であり、Railwayの起動保証ではない。
-取得・保存CLIの固定診断はstderr、結果JSONはstdoutに出ます。
+取得・保存CLIの診断メッセージはstderr、結果JSONはstdoutに出ます。
+監督CLIは自身の警告を継承したstderrへ出します。
+警告の書込みが待機するかは出力先の動作に従います。
+監督CLIが出す引数エラーと実行結果の報告は、出力先の空きを待たずに書込みを試みます。
 診断が届かない場合は終了コードを確認し、保存状態はDB照合まで未確定として扱います。
 
 失敗時は後続を停止し、当該runの配置ID・image digest・時刻とタイムゾーン・終了コード・確認できた理由を実施記録へ保存する。
@@ -201,7 +211,7 @@ DBの増加件数はログの保存件数と一致した。
 
 1. 実行中の取得を止める必要がある場合は対象runの配置をRemove、ビルド中ならAbortする。
 2. Custom Start Commandを次のprepare-onlyへ戻し、Cron Scheduleを削除してまとめて適用する。
-   分割する場合はprepare-onlyを先に適用し、実取得コマンドのままCron削除だけをDeployしない。
+   分割する場合はprepare-onlyを先に適用し、記事を取得するコマンドのままCron削除だけをDeployしない。
 3. `prepared acquisition=false exit_code=0`を確認し、ローカルIaCもCronを除去してprepare-onlyへ合わせる。
    実環境の停止をDB照合・ログ全体保存・ローカル編集の完了まで待たせない。
 

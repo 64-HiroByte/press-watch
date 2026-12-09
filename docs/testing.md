@@ -19,8 +19,8 @@ cd ../..
 | --- | --- |
 | `test_fetch_and_save_command.py` | 引数検証、DB設定、取得失敗の診断 |
 | `test_fetch_and_save_transaction.py` | Sessionの管理、commit・rollback・close、commit後の出力 |
-| `test_fetch_and_save_scraper.py` | scraperの子プロセス、JSON復元、結果と専用診断、一時ファイル |
-| `test_cli_diagnostics.py` | 実際のCLI入口での診断、標準ストリームの欠落・切断・詰まり、結果出力の障害 |
+| `test_fetch_and_save_scraper.py` | scraperの子プロセス、JSON復元、取得結果と診断用パイプの出力、一時ファイル |
+| `test_cli_diagnostics.py` | CLI起動時の診断、標準ストリームの欠落・切断・詰まり、結果出力の障害 |
 
 APIとscraperのテストでは、テスト本体を各`tests/test_*.py`、共有する補助コードや子プロセスから実行する補助コードを`tests/*_support.py`に置きます。
 HTMLやJSONなどの入力データは`tests/fixtures/`に置きます。
@@ -1215,27 +1215,33 @@ PYTHONPATH=src uv run --locked --no-env-file python -m unittest discover -s test
 PYTHONPATH=src uv run --locked --no-env-file python -m press_watch_api.commands.run_fetch_job --prepare-only --archive-month-limit 6)
 ```
 
-合成ロックプロセスを使うテストは実DB・実サイトへ接続しない。
+ロック保持プロセスの動作を模擬するテストは、DBや外部サイトに接続しない。
 接続設定の検証、競合見送り、時間切れ、応答停止、SIGTERM時の終了順序、出力詰まりを確認する。
 実際のPostgreSQL advisory lock、TLS handshake、保存ロールの実効権限、RailwayのSIGTERM・Cronは別の統合・実環境確認が必要となる。
-API側CAの任意指定・空値拒否・復元と、既存jobの合成ファイル入力も回帰確認する。
+APIでは、CA証明書を省略できること、空の値を拒否すること、処理後に元の設定へ戻ることを確認する。
 Docker・隔離DB・必要イメージやツールの取得は承認範囲を確認してから行う。
 実環境の接続・起動・停止再開の条件は[定期取得ジョブの運用](scheduled-fetch.md)を参照する。
 
-停止監督のプロセス群テストはLinux専用とし、macOSのテスト一覧ではskipする。
+監督CLIが取得プロセスとその子プロセスを停止するテストはLinux専用とし、macOSのテスト一覧ではskipする。
 LinuxではSIGTERMを無視する孫プロセスも含めて強制終了・回収を確認する。
 検証済みの依存を備えたLinuxコンテナ上で`test_run_fetch_job.SupervisorTest`を実行する。
 
 CLI診断の回帰テストでは架空の入力値を使います。
-取得プロセスが継承する診断先を実際に満杯にし、監督の期限による停止と回収を確認します。
-監督のstdoutがない場合は、保存済みの固定診断がstderrに届き、結果JSONが混ざらないことを確認します。
-監督の引数エラーでは、満杯のブロッキングパイプをstderrに指定しても終了コード`1`で終了することを確認します。
+HTTP応答を模擬し、scraperが失敗理由を区別して報告し、入力値や元の例外の詳細を表示しないことを確認します。
+robots.txtの確認に失敗した場合は、対象ページを取得しないことも確認します。
+監督CLIの警告と取得・保存CLIのエラーメッセージが届くことを確認します。
+取得・保存CLIが標準エラー出力に直接書いた内容は表示されないことも確認します。
+ロック保持プロセスの動作を模擬し、標準入出力をすべて閉じた監督CLIでもロックの取得と解放が成功することを確認します。
+取得プロセスが引き継いだ標準エラー出力のパイプを満杯にし、期限になると監督CLIが取得プロセスを停止して回収することを確認します。
+監督CLIのstdoutがない場合は、保存完了のメッセージがstderrに届き、結果JSONが混ざらないことを確認します。
+監督CLIの引数エラーでは、満杯のブロッキングパイプをstderrに指定しても終了コード`1`で終了することを確認します。
 取得・保存CLIからscraperを起動するケースでは、同じ満杯のパイプに進捗を転送できない場合に、結果JSONを出さず終了コード`1`で終了することを確認します。
 
 TLS・ロック・最小保存権限・期限のローカル統合検証は、承認後に次を使用する。
 既存の`postgres:17`イメージと、次のコマンドでビルドするローカル検証用jobイメージを使い、ランダム名の一時コンテナとlocalhostの一時ポートを作る。
 テスト用証明書・鍵とパスワードを生成し、実環境の接続情報を使わず、終了時にコンテナと一時ファイルを削除する。
-合成fixtureを保存して重複再実行、UPDATE・DELETE・TRUNCATE・schema CREATEの拒否、パスワード期限切れと復帰を確認する。
+取得ジョブに `--from-file` でテスト用のHTMLを渡し、記事を保存できることと、再実行しても重複しないことを確認する。
+UPDATE・DELETE・TRUNCATE・schema CREATEの拒否、パスワード期限切れと復帰も確認する。
 保存CLIのcommit直前・直後でSIGTERMを受けた場合のDB状態、既存原本・所属の保持、重複再実行も照合する。
 新実行の競合見送り後に旧実行を中断する順序を合成し、見送り3・中断143を通常成功へ数えないことを確認する。
 検証runnerは親の`PG*`を最初の接続から除去し、Docker Desktopの既知Unix socket（Linuxでは`/var/run/docker.sock`）と固定CLI・一時設定ディレクトリだけを使う。
