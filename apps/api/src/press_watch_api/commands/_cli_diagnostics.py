@@ -25,14 +25,6 @@ class _DiagnosticStream:
         """
         self._fd = fd
 
-    def fileno(self) -> int:
-        """監督が子へ引き渡す診断先のFDを返す
-
-        Returns:
-            診断の書込み先のFD
-        """
-        return self._fd
-
     def write(self, message: str) -> int:
         """診断をバッファにためずに書き込む
 

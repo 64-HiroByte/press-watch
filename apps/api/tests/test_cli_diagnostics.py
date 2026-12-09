@@ -64,14 +64,15 @@ class CliDiagnosticBoundaryTest(unittest.TestCase):
         )
 
     def test_missing_stderr_does_not_redirect_parser_diagnostics_to_stdout(self) -> None:
-        """stderrを閉じた取得CLIは診断に失敗してもstdoutへ書かないこと"""
-        result = subprocess.run(
-            [sys.executable, '-B', '-m', fetch.__name__, '--dummy-private-input'],
-            env=CLI_ENV,
-            preexec_fn=lambda: os.close(2), text=True, stdout=subprocess.PIPE, timeout=10,
-        )
-        self.assertEqual(result.returncode, 1)
-        self.assertEqual(result.stdout, '')
+        """stderrを閉じた取得・保存CLIと監督CLIは引数エラーをstdoutへ書かないこと"""
+        for module in (fetch.__name__, 'press_watch_api.commands.run_fetch_job'):
+            with self.subTest(module=module):
+                result = subprocess.run(
+                    [sys.executable, '-B', '-m', module, '--dummy-private-input'],
+                    env=CLI_ENV, preexec_fn=lambda: os.close(2),
+                    text=True, stdout=subprocess.PIPE, timeout=10,
+                )
+                self.assertEqual((result.returncode, result.stdout), (1, ''))
 
     def test_help_write_failure_uses_exit_code_one(self) -> None:
         """ヘルプ出力の切断を終了コード1で返し、終了時に再flushしないこと"""

@@ -12,12 +12,18 @@ import subprocess
 import sys
 import time
 
-from ._cli_diagnostics import DiagnosticParser, process_diagnostics, write_nonblocking
-
 from sqlalchemy.engine import make_url
 
 from press_watch_api.config import DATABASE_URL_ENV
 from press_watch_api.db_tls import certificate_environment
+
+from ._cli_diagnostics import (
+    STDERR_FD,
+    DiagnosticParser,
+    _DiagnosticStream,
+    replace_with_devnull,
+    write_nonblocking,
+)
 
 LOCK_KEY = 0x5052455353574154
 PR_SET_CHILD_SUBREAPER = 36
@@ -81,23 +87,21 @@ def connection_environment(environment: Mapping[str, str]) -> dict[str, str]:
     return env
 
 
-def _report(reason: str, code: int, diagnostic_fd: int | None = None) -> None:
-    """停止監督を待たせず、秘密値を含まない結果をstderrへ出力
+def _report(reason: str, code: int) -> None:
+    """停止処理を遅らせないよう、stderrの空きを待たずに終了理由と終了コードを出力
 
     Args:
         reason: 固定の終了理由
         code: プロセス終了コード
-        diagnostic_fd: 確保済み診断先。Noneは呼出し元のstderrを使う
     """
     message = f'job reason={reason} exit_code={code}\n'
-    if diagnostic_fd is None and sys.stderr is None:
+    if sys.stderr is None:
         return
-    if diagnostic_fd is None and isinstance(sys.stderr, io.StringIO):
+    if isinstance(sys.stderr, io.StringIO):
         sys.stderr.write(message)
         return
     try:
-        descriptor = sys.stderr.fileno() if diagnostic_fd is None else diagnostic_fd
-        write_nonblocking(descriptor, message)
+        write_nonblocking(sys.stderr.fileno(), message)
     except (OSError, ValueError):
         pass
 
@@ -213,20 +217,18 @@ def supervise(
     heartbeat_timeout: float = HEARTBEAT_SECONDS + RESPONSE_SECONDS,
     check_only: bool = False,
     expected_identity: tuple[str, str] | None = None,
-    diagnostic_fd: int | None = None,
 ) -> int:
-    """DB照会・ログ出力から独立して取得の期限と排他保持を監督
+    """DBへの問い合わせやログ出力を待たずに、取得の期限とロックの保持状況を監視
 
     Args:
-        command: 新規セッションで実行する既存取得CLI
+        command: 新しいセッションで実行する取得・保存CLIのコマンド
         environment: CAファイル指定を含む検証済み接続環境
-        lock_command: テスト用の合成ロック保持コマンド、通常は内部入口
+        lock_command: ロック保持プロセスの起動コマンド。テストで差し替える場合に指定
         timeout: 監督開始からの実行時間上限
-        grace: 取得群への停止通知から強制終了までの猶予
+        grace: 取得処理のプロセスグループへの停止通知から強制終了までの猶予
         heartbeat_timeout: ロック保持プロセスからの最大無応答時間
         check_only: ロック取得・解放の確認だけを行うか
         expected_identity: 診断時に同じ接続で照合するロール名・DB名
-        diagnostic_fd: 取得CLIのstderrに渡す診断先。Noneの場合は通常の継承
 
     Returns:
         取得成功0、競合3、期限124、signal130/143、その他の異常1
@@ -257,7 +259,7 @@ def supervise(
         ) != 0:
             for number, handler in previous.items():
                 signal.signal(number, handler)
-            _report('subreaper_failed', 1, diagnostic_fd)
+            _report('subreaper_failed', 1)
             return 1
     parent, child = socket.socketpair(type=socket.SOCK_DGRAM)
     parent.setblocking(False)
@@ -333,7 +335,6 @@ def supervise(
                     env=worker_env,
                     start_new_session=True,
                     stdin=subprocess.DEVNULL,
-                    stderr=diagnostic_fd,
                 )
             if worker is not None and worker.poll() is not None:
                 code = 0 if worker.returncode == 0 else 1
@@ -355,7 +356,7 @@ def supervise(
             while _group_alive(worker) and time.monotonic() < until:
                 time.sleep(.02)
             _signal_group(worker, signal.SIGKILL)
-            # 強制終了後は全群の回収を先に行い、ロックを後から解放する。
+            # 取得プロセスと同じグループの全プロセスを回収してから、ロックの解放を要求する。
             while _group_alive(worker):
                 time.sleep(.02)
         if lock_process is not None:
@@ -384,21 +385,20 @@ def supervise(
             signal.signal(number, handler)
     if received_signal and code == 0:
         code, reason = 128 + received_signal, 'interrupted'
-    _report(reason, code, diagnostic_fd)
+    _report(reason, code)
     return code
 
 
-def main(argv: Sequence[str] | None = None, *, diagnostics=None) -> int:
-    """準備・接続確認・実取得を区別して監督入口を実行
+def main(argv: Sequence[str] | None = None) -> int:
+    """指定された引数に応じて、準備、DB接続の確認、記事の取得のいずれかを実行
 
     Args:
         argv: プログラム名を除くCLI引数
-        diagnostics: 確保済みの診断先。Noneの場合は親のstderrを継承
 
     Returns:
-        準備・接続確認・取得成功0、引数2、競合3、期限124、signal130/143、他1
+        準備・接続確認・取得成功0、診断を出せた引数エラー2、競合3、
+        期限124、signal130/143、その他の異常1
     """
-    diagnostic_fd = diagnostics.fileno() if diagnostics is not None else None
     started = time.monotonic()
     arguments = list(sys.argv[1:] if argv is None else argv)
     if arguments[:1] == ['--lock-worker']:
@@ -407,7 +407,9 @@ def main(argv: Sequence[str] | None = None, *, diagnostics=None) -> int:
         expected = (arguments[1], arguments[2]) if len(arguments) == 3 else None
         return _lock_worker(expected)
     from press_watch_api.commands import fetch_and_save_env_press as fetch
-    error_output = diagnostics if diagnostics is not None else sys.stderr
+    error_output = sys.stderr
+    if error_output is not None and not isinstance(error_output, io.StringIO):
+        error_output = _DiagnosticStream(error_output.fileno())
     parser = DiagnosticParser(error_output)
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument('--prepare-only', action='store_true')
@@ -442,13 +444,13 @@ def main(argv: Sequence[str] | None = None, *, diagnostics=None) -> int:
             or not shutil.which('uv')
             or not (fetch._scraper_package_dir() / '.venv/bin/python').is_file()
         ):
-            _report('dependencies_missing', 1, diagnostic_fd)
+            _report('dependencies_missing', 1)
             return 1
-        _report('prepared acquisition=false', 0, diagnostic_fd)
+        _report('prepared acquisition=false', 0)
         return 0
     try:
         env = connection_environment(os.environ)
-        # APIと同じCAの寿命を利用し、子だけへ対象の接続設定を渡す。
+        # 子プロセスがDB接続を使い終えるまで、一時的なCA証明書を残す。
         with certificate_environment():
             env['PGSSLROOTCERT'] = os.environ['PGSSLROOTCERT']
             try:
@@ -457,22 +459,20 @@ def main(argv: Sequence[str] | None = None, *, diagnostics=None) -> int:
                     fetch_command,
                     env, check_only=options.check_db_only,
                     expected_identity=expected_identity,
-                    diagnostic_fd=diagnostic_fd,
                     timeout=max(0, RUN_SECONDS - (time.monotonic() - started)),
                 )
             except Exception:
                 reason = SUPERVISOR_FAILURE_REASON
     except Exception:
         reason = 'configuration_failed'
-    _report(reason, 1, diagnostic_fd)
+    _report(reason, 1)
     return 1
 
 
 if __name__ == '__main__':
     try:
-        with process_diagnostics() as diagnostics:
-            if diagnostics is None:
-                sys.stderr = None
-            raise SystemExit(main(diagnostics=diagnostics))
+        if sys.stderr is None or sys.argv[1:2] == ['--lock-worker']:
+            replace_with_devnull(STDERR_FD)
+        raise SystemExit(main())
     except OSError:
         raise SystemExit(1) from None
