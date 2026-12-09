@@ -5,6 +5,11 @@ from sqlalchemy.exc import IntegrityError, SQLAlchemyError, StatementError
 from press_watch_api.services.fixed_category_classification import FixedCategoryClassificationError
 
 from ._cli_diagnostics import write_error_line as _write_error_line
+from ._scraper_process import (
+    SCRAPER_DIAGNOSTIC_READ_FAILED,
+    SCRAPER_PROGRESS_OUTPUT_FAILED,
+    SCRAPER_STDOUT_READ_FAILED,
+)
 
 
 SCRAPER_COMMAND_FAILED_REASON = "scraper command failed"
@@ -61,6 +66,9 @@ def print_runtime_error(
         reason = _fixed_reason(exc, (
             (DATABASE_CONFIGURATION_FAILED_REASON,),
             ("archive crawl returned no month pages",),
+            (SCRAPER_PROGRESS_OUTPUT_FAILED,),
+            (SCRAPER_STDOUT_READ_FAILED,),
+            (SCRAPER_DIAGNOSTIC_READ_FAILED,),
         ), "unexpected failure")
     else:
         reason = "unexpected failure"

@@ -11,6 +11,9 @@ from ._cli_diagnostics import FIRST_PRIVATE_FD, write_text
 
 
 PROCESS_TERMINATE_TIMEOUT_SECONDS = 5.0
+SCRAPER_PROGRESS_OUTPUT_FAILED = "scraper progress output failed"
+SCRAPER_STDOUT_READ_FAILED = "scraper stdout read failed"
+SCRAPER_DIAGNOSTIC_READ_FAILED = "scraper diagnostic read failed"
 
 
 def run_scraper_process(
@@ -66,12 +69,15 @@ def _read_process(process, diagnostics, progress_output, forward_progress):
 
     Args:
         process: 起動したscraper
-        diagnostics: 固定診断を受け取る専用パイプ
+        diagnostics: 診断メッセージを受け取る専用パイプ
         progress_output: 進捗の転送先
         forward_progress: 進捗を実行中に転送するか
 
     Returns:
-        終了コード、結果JSON、最後の固定エラー
+        終了コード、結果JSON、最後のエラーメッセージ
+
+    Raises:
+        RuntimeError: 標準出力を利用できない場合や、読み取りまたは進捗の転送に失敗した場合
     """
     if process.stdout is None:
         _stop_process(process)
@@ -79,7 +85,7 @@ def _read_process(process, diagnostics, progress_output, forward_progress):
     captured_stdout: list[str] = []
     last_error = ""
     stdout_errors: list[Exception] = []
-    forwarding_errors: list[Exception] = []
+    diagnostic_errors: list[tuple[str, Exception]] = []
 
     def read_stdout() -> None:
         """結果JSONを回収し、読取り失敗を呼び出し元へ伝達"""
@@ -89,7 +95,7 @@ def _read_process(process, diagnostics, progress_output, forward_progress):
             stdout_errors.append(exc)
 
     def read_diagnostics() -> None:
-        """固定診断を読取り、進捗を逐次転送"""
+        """診断メッセージを読み取り、進捗を逐次転送"""
         nonlocal last_error
         try:
             for raw_line in diagnostics:
@@ -97,9 +103,13 @@ def _read_process(process, diagnostics, progress_output, forward_progress):
                 if line.startswith("error: "):
                     last_error = line
                 elif forward_progress:
-                    write_text(progress_output, f"{line}\n")
+                    try:
+                        write_text(progress_output, f"{line}\n")
+                    except Exception as exc:
+                        diagnostic_errors.append((SCRAPER_PROGRESS_OUTPUT_FAILED, exc))
+                        return
         except Exception as exc:
-            forwarding_errors.append(exc)
+            diagnostic_errors.append((SCRAPER_DIAGNOSTIC_READ_FAILED, exc))
 
     readers: list[threading.Thread] = []
     process_error: BaseException | None = None
@@ -113,7 +123,7 @@ def _read_process(process, diagnostics, progress_output, forward_progress):
             readers.append(reader)
             reader.start()
         while True:
-            if stdout_errors or forwarding_errors:
+            if stdout_errors or diagnostic_errors:
                 _stop_process(process)
                 break
             try:
@@ -130,14 +140,11 @@ def _read_process(process, diagnostics, progress_output, forward_progress):
                 reader.join()
         process.stdout.close()
 
-    if forwarding_errors:
-        raise RuntimeError("scraper progress output failed") from (
-            forwarding_errors[0]
-        )
+    if diagnostic_errors:
+        reason, cause = diagnostic_errors[0]
+        raise RuntimeError(reason) from cause
     if stdout_errors:
-        raise RuntimeError("scraper stdout read failed") from (
-            stdout_errors[0]
-        )
+        raise RuntimeError(SCRAPER_STDOUT_READ_FAILED) from stdout_errors[0]
     if process_error is not None:
         raise process_error
 
