@@ -46,11 +46,11 @@ def main() -> int:
 
 
 def _run(arguments, diagnostics) -> int:
-    """公開引数を検証し、取得結果と固定診断を出力
+    """公開引数を検証し、取得結果と診断メッセージを出力
 
     Args:
         arguments: 内部引数を除いたCLI引数
-        diagnostics: 固定診断を出すストリーム
+        diagnostics: 診断メッセージを書き込むストリーム
 
     Returns:
         成功時は0、実行時失敗は1

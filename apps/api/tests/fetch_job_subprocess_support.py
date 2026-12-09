@@ -1,4 +1,4 @@
-"""監督CLIの入出力とプロセス終了順序を検証する子プロセス用コード"""
+"""子プロセスの動作を模擬して監督CLIを実行"""
 
 from contextlib import contextmanager
 import os

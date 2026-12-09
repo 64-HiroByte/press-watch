@@ -340,7 +340,7 @@ class ScraperCrawlStateCliTest(unittest.TestCase):
         )
 
     def test_progress_output_failure_records_failed_page_and_allows_resume(self) -> None:
-        """取得の進捗診断が切断されても固定の失敗記録を残し、通常再開できること"""
+        """取得中に進捗の出力先が切断されても失敗理由を記録し、巡回を再開できること"""
         html_by_url = _archive_html_by_url()
 
         def fetch(url: str, *, rate_limiter: env_press._RequestRateLimiter) -> str:
@@ -378,7 +378,7 @@ class ScraperCrawlStateCliTest(unittest.TestCase):
                     切断前に書き込んだ文字数
 
                 Raises:
-                    BrokenPipeError: 指定の進捗が出力された以降
+                    BrokenPipeError: 指定した進捗を出力しようとしたときと、それ以降の書き込み時
                 """
                 if message.startswith(self.disconnect_on):
                     self.close()

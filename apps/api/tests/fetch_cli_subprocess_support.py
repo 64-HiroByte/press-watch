@@ -25,7 +25,7 @@ def full_pipe():
     """読取り端を開いたまま非ブロッキングパイプを満杯にする
 
     Yields:
-        空き容量のないパイプの書込みFD
+        空き容量のないパイプの書き込み側のファイル記述子
     """
     reader, writer = os.pipe()
     try:
@@ -43,7 +43,7 @@ def full_pipe():
 
 
 def fail_session_setup() -> None:
-    """DB設定の読み込み中にPythonとOSの通常stderrを使う
+    """DB設定の読み込み中にPythonの警告を発生させ、標準エラー出力にも直接書き込む
 
     Raises:
         RuntimeError: DB設定の読み込み失敗を模擬
@@ -66,8 +66,8 @@ def run_with_mock_save(
     """DB保存を模擬してCLI入口から実際のストリームへ結果を出力
 
     Args:
-        use_scraper_fixture: CLIに渡された `--from-file` の入力を実scraperで取得するか
-        commit_marker: 模擬commitの記録先。Noneの場合は記録しない
+        use_scraper_fixture: CLIに渡された `--from-file` の入力を実際のscraperで処理するか
+        commit_marker: テストでコミットの実行を記録する場所。Noneの場合は記録しない
     """
     session = Mock()
     if commit_marker is not None:

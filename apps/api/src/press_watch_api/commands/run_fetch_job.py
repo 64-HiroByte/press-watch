@@ -1,4 +1,4 @@
-"""定期取得のTLS・DB排他・時間上限とプロセス群の停止監督"""
+"""定期取得のTLS接続、DBロック、実行時間、子プロセスの停止を管理"""
 
 from collections.abc import Mapping, Sequence
 import ctypes
@@ -35,7 +35,7 @@ SUPERVISOR_FAILURE_REASON = 'supervisor_failed_save_state_unknown'
 
 
 def connection_environment(environment: Mapping[str, str]) -> dict[str, str]:
-    """対象URLのTLSを検証し、親のlibpq設定を取り除いた接続環境を生成
+    """対象URLのTLSを検証し、親プロセスのlibpq設定を取り除いた接続環境を生成
 
     Args:
         environment: 明示された対象URLとCAを含む継承元環境
@@ -107,7 +107,7 @@ def _report(reason: str, code: int) -> None:
 
 
 def _lock_worker(expected_identity: tuple[str, str] | None = None) -> int:
-    """同一物理接続でロック保持と照会を行う隔離プロセス
+    """同じDB接続でロックを保持し、定期的に接続を確認する子プロセス
 
     Args:
         expected_identity: 診断時に照合するロール名・DB名、取得時はNone
@@ -185,13 +185,13 @@ def _signal_group(process: subprocess.Popen, number: int) -> None:
 
 
 def _group_alive(process: subprocess.Popen) -> bool:
-    """直接の子とLinuxで引き取った子孫を回収し、残存群を確認
+    """終了した子プロセスを回収し、同じプロセスグループに残っているプロセスがあるか確認
 
     Args:
-        process: 取得プロセス群のリーダー
+        process: 取得処理のプロセスグループのリーダー
 
     Returns:
-        回収できていないプロセス群が残っていればTrue
+        グループ内にプロセスが残っていればTrue
     """
     process.poll()
     if process.returncode is not None:

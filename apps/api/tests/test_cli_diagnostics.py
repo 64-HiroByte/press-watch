@@ -1,4 +1,4 @@
-"""取得・保存CLIと監督CLIの診断境界の回帰テスト"""
+"""取得・保存CLIと監督CLIの診断出力の回帰テスト"""
 
 import json
 import os
@@ -20,7 +20,7 @@ SCRAPER_SUPPORT = Path(__file__).with_name('scraper_subprocess_support.py')
 
 
 class CliDiagnosticBoundaryTest(unittest.TestCase):
-    """OSの実ストリームを使う診断出力の検証"""
+    """子プロセスを起動して標準出力と標準エラー出力を検証"""
 
     def test_argument_diagnostics_do_not_repeat_input(self) -> None:
         """両CLIの未認識引数を安全な診断と終了コード2で拒否すること"""
@@ -38,7 +38,7 @@ class CliDiagnosticBoundaryTest(unittest.TestCase):
                 self.assertNotIn('dummy-private-input', result.stderr)
 
     def test_scraper_native_stderr_is_never_forwarded(self) -> None:
-        """子の通常stderrが親のOSレベルのstderrにも現れないこと"""
+        """scraperが標準エラー出力に直接書いた内容を親プロセスが転送しないこと"""
         result = subprocess.run(
             [sys.executable, '-B', str(SCRAPER_SUPPORT), 'check-native-stderr'],
             env=CLI_ENV, text=True, capture_output=True, timeout=10,
@@ -49,7 +49,7 @@ class CliDiagnosticBoundaryTest(unittest.TestCase):
         self.assertEqual(result.stderr, 'progress\n')
 
     def test_python_and_os_stderr_are_discarded_during_entry(self) -> None:
-        """警告・OSの出力を遮断し、アプリの固定診断だけを残すこと"""
+        """警告・OSの出力を遮断し、CLIが生成したエラーメッセージだけを残すこと"""
         result = subprocess.run(
             [sys.executable, '-B', str(FETCH_CLI_SUPPORT), 'emit-diagnostics'],
             env=CLI_ENV,
@@ -75,7 +75,7 @@ class CliDiagnosticBoundaryTest(unittest.TestCase):
                 self.assertEqual((result.returncode, result.stdout), (1, ''))
 
     def test_help_write_failure_uses_exit_code_one(self) -> None:
-        """ヘルプ出力の切断を終了コード1で返し、終了時に再flushしないこと"""
+        """ヘルプ出力の切断を終了コード1で返し、終了時に再出力しないこと"""
         for command in ('fetch_and_save_env_press', 'run_fetch_job'):
             with self.subTest(command=command):
                 reader, writer = os.pipe()
@@ -108,7 +108,7 @@ class CliDiagnosticBoundaryTest(unittest.TestCase):
                 self.assertEqual((result.returncode, result.stderr), (1, b''))
 
     def test_supervisor_argument_diagnostic_does_not_wait_for_full_blocking_stderr(self) -> None:
-        """監督用・取得用のどちらの引数診断も満杯のstderrを待たず終了すること"""
+        """監督CLIは自身の引数と取得・保存CLIに渡す引数のどちらに誤りがあっても、stderrの空きを待たず終了すること"""
         command = [sys.executable, '-B', '-m', 'press_watch_api.commands.run_fetch_job']
         for option in ('--expected-db-name', '--dummy-private-input'):
             with self.subTest(option=option), full_pipe() as stderr:
@@ -121,7 +121,7 @@ class CliDiagnosticBoundaryTest(unittest.TestCase):
                 self.assertTrue(os.get_blocking(stderr))
 
     def test_verbose_fetch_exits_when_blocking_stderr_is_full(self) -> None:
-        """実scraperの進捗を転送できない場合はcommitや結果出力の前に終了すること"""
+        """実際のscraperの進捗を転送できない場合はcommitや結果出力の前に終了すること"""
         fixture = fetch._scraper_package_dir() / 'tests/fixtures/env_press_index_sample.html'
         with tempfile.TemporaryDirectory() as directory:
             cache = Path(directory) / 'uv-cache'
@@ -148,7 +148,7 @@ class CliDiagnosticBoundaryTest(unittest.TestCase):
                 self.assertTrue(os.get_blocking(stderr))
 
     def test_unwritable_stdout_reports_committed_result_failure(self) -> None:
-        """commit後に結果を書けない場合は固定の保存済み診断と終了コード1を返すこと"""
+        """commit後に結果を書けない場合は保存が完了したことを示すメッセージと終了コード1を返すこと"""
         command = [sys.executable, '-B', str(FETCH_CLI_SUPPORT), 'save-result']
         with open(os.devnull, 'rb') as stdout:
             with self.subTest(output='read-only'):
@@ -166,7 +166,7 @@ class CliDiagnosticBoundaryTest(unittest.TestCase):
             self.assertIn(b'database commit succeeded but result output failed', result.stderr)
 
     def test_unwritable_stdout_does_not_prevent_commit_when_stderr_is_full(self) -> None:
-        """結果を書けず保存済み診断も届かない場合に、commit後に終了コード1を返すこと"""
+        """結果を書けず保存完了のメッセージも届かない場合に、commit後に終了コード1を返すこと"""
         with (
             tempfile.TemporaryDirectory() as directory,
             open(os.devnull, 'rb') as stdout,

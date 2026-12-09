@@ -1,4 +1,4 @@
-"""定期取得の準備・TLS・停止監督の検証"""
+"""定期取得の準備、TLS接続、子プロセスの停止処理の検証"""
 
 import fcntl
 import io
@@ -79,7 +79,7 @@ class InvalidPreparationTest(unittest.TestCase):
 
 
 class JobFailureReportingTest(unittest.TestCase):
-    """接続準備と監督実行で異なる失敗理由を返すこと"""
+    """接続準備と取得の監視で異なる失敗理由を返すこと"""
 
     def test_invalid_configuration_stops_before_supervisor(self) -> None:
         """接続設定が不十分なら監督処理を始めず設定エラーを報告すること"""
@@ -95,7 +95,7 @@ class JobFailureReportingTest(unittest.TestCase):
         self.assertEqual(output.getvalue().strip(), 'job reason=configuration_failed exit_code=1')
 
     def test_supervisor_failure_reports_runtime_error_and_removes_ca(self) -> None:
-        """監督例外の詳細を出さず、一時CAを削除して設定を復元すること"""
+        """監視中に発生した例外の詳細を出さず、一時的なCA証明書を削除して設定を復元すること"""
         with (
             patch.dict(
                 os.environ,
@@ -254,7 +254,7 @@ class DiagnosticIdentityTest(unittest.TestCase):
                 spawn.assert_not_called()
 
     def test_explicit_identity_reaches_supervisor_and_internal_worker(self) -> None:
-        """診断の期待値を接続URLから採らず監督と内部入口へ渡すこと"""
+        """引数で指定したロール名とDB名を監督処理とロック保持処理に渡すこと"""
         expected = ('presswatch_fetch_writer', 'postgres')
         with (
             patch.object(job, 'connection_environment', return_value={}),
@@ -275,7 +275,7 @@ class DiagnosticIdentityTest(unittest.TestCase):
         worker.assert_called_once_with(expected)
 
     def test_supervisor_sends_expectations_to_child_command(self) -> None:
-        """期待値をロック保持子へ渡し、起動失敗時は取得を開始しないこと"""
+        """ロール名とDB名をロック保持プロセスに渡し、起動失敗時は取得を開始しないこと"""
         expected = ('presswatch_fetch_writer', 'postgres')
         with (
             patch('subprocess.Popen', side_effect=OSError) as spawn,
@@ -294,7 +294,7 @@ class DiagnosticIdentityTest(unittest.TestCase):
 
 @unittest.skipUnless(sys.platform == 'linux', 'プロセス群とsubreaperは本番と同じLinuxで検証')
 class SupervisorTest(unittest.TestCase):
-    """実DBの代わりに合成ロックプロセスを使う停止監督"""
+    """DBロックの動作を模擬して、監督CLIによる取得プロセスの起動と停止を検証"""
 
     def test_normal_completion_and_lock_conflict(self) -> None:
         """取得成功を返し、競合時は取得プロセスを起動しないこと"""

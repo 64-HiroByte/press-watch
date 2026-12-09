@@ -228,7 +228,7 @@ class FixedCategoryClassificationIntegrationTest(unittest.TestCase):
         self.assertEqual(len(self._snapshot()["press_release_fixed_categories"]), 1_002)
 
     def test_failure_after_first_classification_insert_rolls_back_both_tables(self) -> None:
-        """分類登録後のDBエラーで原本・分類をrollbackし、固定診断を返すこと"""
+        """分類登録後のDBエラーで原本と分類の登録を取り消し、定められた形式でエラーを報告すること"""
         ids = self._seed()
         self._create_existing(ids["other"])
         before = self._snapshot()
@@ -262,7 +262,7 @@ class FixedCategoryClassificationIntegrationTest(unittest.TestCase):
         self.assertEqual(self._snapshot(), before)
 
     def test_second_original_insert_failure_rolls_back_prior_classifications(self) -> None:
-        """後続の原本登録失敗時に先行登録をrollbackし、元例外を診断に含めないこと"""
+        """後続の原本登録失敗時に先行登録をrollbackし、元の例外の詳細を診断に含めないこと"""
         self._seed()
         before = self._snapshot()
         insert_count = 0
@@ -289,7 +289,7 @@ class FixedCategoryClassificationIntegrationTest(unittest.TestCase):
         self.assertEqual(self._snapshot(), before)
 
     def test_classifier_failure_in_later_batch_rolls_back_prior_originals_and_results(self) -> None:
-        """後続バッチの分類失敗時に先行登録をrollbackし、元例外を診断に含めないこと"""
+        """後続バッチの分類失敗時に先行登録をrollbackし、元の例外の詳細を診断に含めないこと"""
         self._seed()
         before = self._snapshot()
         original_classifier = classification.classify_title

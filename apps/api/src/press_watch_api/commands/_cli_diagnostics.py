@@ -15,7 +15,7 @@ INVALID_ARGUMENTS = "invalid arguments. See --help."
 
 
 class _DiagnosticStream:
-    """確保済みのFDに、パイプの空きを待機せず診断を書き込むストリーム"""
+    """パイプの空きを待たずに、指定したファイル記述子（FD）へ診断メッセージを書き込むストリーム"""
 
     def __init__(self, fd: int) -> None:
         """呼び出し元が確保・解放する診断用FDを保持
@@ -45,7 +45,7 @@ class _DiagnosticStream:
 
 
 def replace_with_devnull(fd: int) -> None:
-    """指定したFDを破棄先へ切り替え
+    """指定したファイル記述子の出力を破棄するように切り替え
 
     Args:
         fd: 差し替える標準ストリームのFD
@@ -60,7 +60,7 @@ def replace_with_devnull(fd: int) -> None:
 
 @contextmanager
 def process_diagnostics():
-    """プロセス入口で既存stderrを確保し、通常stderrを終了まで遮断
+    """起動時の標準エラー出力を診断用に複製し、以降はstderrに直接書かれた内容を破棄
 
     Yields:
         空きを待たずに書き込むアプリの診断先。元のstderrが欠落している場合はNone
@@ -81,7 +81,7 @@ def process_diagnostics():
 
 
 def write_text(output, message: str) -> None:
-    """全文を書いてflushし、標準stdoutの失敗時は終了時の再flushを破棄
+    """全文を書き込んでバッファをフラッシュし、標準出力への書き込みに失敗した場合は終了時の再出力を防ぐ
 
     Args:
         output: 結果、ヘルプ、または診断を書き込むストリーム
@@ -111,7 +111,7 @@ def write_text(output, message: str) -> None:
 
 
 def write_error_line(output: TextIO | _DiagnosticStream | None, message: str) -> None:
-    """固定診断の出力を試みる
+    """定められた形式で診断メッセージの出力を試みる
 
     Args:
         output: 診断先。Noneの場合は診断を破棄
@@ -129,7 +129,7 @@ def write_nonblocking(fd: int, message: str) -> None:
 
     Args:
         fd: 診断先のFD
-        message: 出力する固定診断
+        message: 出力する診断メッセージ
 
     Raises:
         OSError: FD操作や書込みに失敗、または一部しか書けなかった場合
@@ -151,7 +151,7 @@ class DiagnosticParser(argparse.ArgumentParser):
         """CLIで使用する診断先とargparseの構築条件を設定
 
         Args:
-            diagnostics: 引数診断先。Noneの場合は出力失敗として扱う
+            diagnostics: 引数エラーの出力先。Noneの場合は出力失敗として扱う
             **kwargs: ArgumentParserの構築オプション
         """
         super().__init__(**kwargs)
@@ -170,7 +170,7 @@ class DiagnosticParser(argparse.ArgumentParser):
         """指定先へ書いてflushし、失敗時は終了コード1を通知
 
         Args:
-            message: 公開ヘルプまたは固定診断
+            message: ヘルプまたは診断メッセージ
             output: 書込み先
         """
         try:
@@ -187,10 +187,10 @@ class DiagnosticParser(argparse.ArgumentParser):
         self.reject(INVALID_ARGUMENTS)
 
     def reject(self, reason: str):
-        """コードが指定した固定理由を出力して引数を拒否
+        """あらかじめ定めた理由を表示して引数を拒否
 
         Args:
-            reason: CLIが定義する固定理由
+            reason: CLIが定義するエラーの理由
         """
         self._write(f'{self.format_usage()}error: {reason}\n', self.diagnostics)
         raise SystemExit(2)

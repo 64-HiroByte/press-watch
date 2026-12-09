@@ -1,4 +1,4 @@
-"""scraper子プロセスの起動条件、JSON復元、入出力、一時ファイルを検証"""
+"""scraperを起動する条件、JSONの復元、入出力、一時ファイルを検証"""
 
 from datetime import date
 import io
@@ -37,7 +37,7 @@ SCRAPER_SUPPORT = Path(__file__).with_name('scraper_subprocess_support.py')
 
 
 class FetchAndSaveScraperTest(unittest.TestCase):
-    """取得・保存CLIとscraper子プロセスの境界のテスト"""
+    """取得・保存CLIと子プロセスで動くscraperの連携を検証"""
 
     def setUp(self) -> None:
         """分類ルールを固定し、テスト終了時にpatchを自動復元"""
@@ -93,7 +93,7 @@ class FetchAndSaveScraperTest(unittest.TestCase):
         session_factory.assert_not_called()
 
     def test_actual_scraper_argument_errors_reach_parent_without_verbose(self) -> None:
-        """公開引数の解析中と解析後の拒否で固定理由を受け取り、保存しないこと"""
+        """scraperが引数の解析中または解析後に引数を拒否した場合、理由を受け取り保存しないこと"""
         fixture = (
             fetch_and_save_env_press._scraper_package_dir()
             / "tests/fixtures/env_press_index_sample.html"
@@ -465,21 +465,21 @@ class FetchAndSaveScraperTest(unittest.TestCase):
                 raise OSError("output unavailable")
 
         class BlockingStdout(io.StringIO):
-            """解放イベントが届くまで読み取りを終えない偽stdout"""
+            """イベントが通知されるまで読み取りを待たせる標準出力を模擬"""
 
             def read(self, *args: object, **kwargs: object) -> str:
                 release_stdout.wait()
                 return super().read(*args, **kwargs)
 
         class FakeProcess:
-            """terminateでは終了せず、killでstdoutの読み取りも解放する偽子プロセス"""
+            """terminateでは終了せず、killで終了して標準出力の読み取りも完了する子プロセスを模擬"""
 
             def __init__(self) -> None:
                 self.stdout = BlockingStdout("{}")
                 self.returncode: int | None = None
 
             def wait(self, timeout: float | None = None) -> int:
-                """stdoutの解放とは独立に模擬子の終了を待つ
+                """stdoutの解放とは独立に模擬した子プロセスの終了を待つ
 
                 Args:
                     timeout: 1回の待機に使う秒数
@@ -488,7 +488,7 @@ class FetchAndSaveScraperTest(unittest.TestCase):
                     強制停止かテスト全体の待機期限に達した場合の終了コード
 
                 Raises:
-                    subprocess.TimeoutExpired: 模擬子がまだ終了していない場合
+                    subprocess.TimeoutExpired: 模擬した子プロセスがまだ終了していない場合
                 """
                 if not child_killed.is_set():
                     progress_failed.wait(timeout)
@@ -551,7 +551,7 @@ class FetchAndSaveScraperTest(unittest.TestCase):
         self.assertEqual(completed.stderr, "")
 
     def test_run_scraper_process_keeps_only_fixed_error(self) -> None:
-        """進捗を失敗理由へ付加せず、専用FDの固定エラーを保持すること"""
+        """進捗を失敗理由へ付加せず、専用パイプで受け取ったエラーメッセージを保持すること"""
 
         completed = fetch_and_save_env_press._run_scraper_process(
             [sys.executable, '-B', str(SCRAPER_SUPPORT), 'diagnostic-output'],
@@ -562,7 +562,7 @@ class FetchAndSaveScraperTest(unittest.TestCase):
         self.assertEqual(completed.stderr, FINAL_ERROR)
 
     def test_reader_start_failure_reaps_child_and_closes_stdout(self) -> None:
-        """1本目・2本目の読取り開始に失敗しても子と起動済みスレッドを回収すること"""
+        """1本目・2本目の読取り開始に失敗しても子プロセスと起動済みスレッドを回収すること"""
         for failing_reader in (1, 2):
             with self.subTest(failing_reader=failing_reader):
                 process = subprocess.Popen(
@@ -604,7 +604,7 @@ class FetchAndSaveScraperTest(unittest.TestCase):
         """親プロセス中断時は子プロセスを停止して再送出すること"""
 
         class FakeProcess:
-            """最初のwaitでCtrl+C相当を再現する偽子プロセス"""
+            """子プロセスの終了を初めて待つときにCtrl+Cによる中断を再現"""
 
             def __init__(self) -> None:
                 self.stdout = io.StringIO("{}")

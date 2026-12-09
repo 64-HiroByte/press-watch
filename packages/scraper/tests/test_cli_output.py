@@ -178,7 +178,7 @@ class ScraperOutputCliTest(unittest.TestCase):
     def test_main_outputs_runtime_error_to_stderr_on_fetch_error(
         self,
     ) -> None:
-        """HTML取得時の例外をstderrへ出して終了コード1を返すこと"""
+        """HTMLの取得に失敗した場合、例外本文を伏せて通信エラーを報告し、終了コード1を返すこと"""
 
         # URL取得だけを失敗させ、CLIの失敗時出力を確認する。
         with patch.object(cli, FETCH_PRESS_PAGE_HTML_ATTR) as mock_fetch:
@@ -238,7 +238,7 @@ class ScraperOutputCliTest(unittest.TestCase):
     def test_main_reports_invalid_release_url_without_partial_json(
         self,
     ) -> None:
-        """不正な発表URLの理由と対象をstderrへ出しJSONを返さないこと"""
+        """発表URLを拒否した理由を報告し、タイトル、URL、途中までのJSONを出力しないこと"""
 
         invalid_title = 'URL形式が不正な発表'
         html = _archive_page_html(
@@ -356,7 +356,7 @@ class ScraperOutputCliTest(unittest.TestCase):
         self.assertNotIn('Traceback', stderr)
 
     def test_main_uses_fixed_reason_for_empty_exception(self) -> None:
-        """元の例外が空の場合も固定理由を出力すること"""
+        """元の例外にメッセージがなくても、あらかじめ定めた理由を表示すること"""
 
         # 空メッセージの例外で、reasonの補完だけを確認する。
         with patch.object(cli, FETCH_PRESS_PAGE_HTML_ATTR) as mock_fetch:
@@ -402,7 +402,7 @@ class ScraperOutputCliTest(unittest.TestCase):
         self.assertNotIn('stop_reason', stderr)
 
     def test_main_outputs_runtime_error_when_json_output_fails(self) -> None:
-        """JSON生成時の例外もstderrへ出して終了コード1を返すこと"""
+        """JSONの生成に失敗した場合、例外本文を含めずにエラーを報告し、終了コード1を返すこと"""
 
         with patch.object(cli, FETCH_PRESS_PAGE_HTML_ATTR) as mock_fetch:
             mock_fetch.return_value = _press_index_html()
@@ -512,7 +512,7 @@ class ScraperOutputCliTest(unittest.TestCase):
 
 
 class CliProcessOutputTest(unittest.TestCase):
-    """CLIの入力診断とプロセスの出力先を使った検証"""
+    """CLIの引数エラーと標準出力・標準エラー出力の検証"""
 
     def test_parser_does_not_repeat_invalid_argument(self) -> None:
         """不正な型の引数の値をstderrへ転載せず、終了コード2で拒否すること"""
@@ -528,7 +528,7 @@ class CliProcessOutputTest(unittest.TestCase):
 
     @unittest.skipUnless(sys.platform == 'linux', '/dev/stderrへの出力はLinuxで検証')
     def test_stdout_suppressed_result_can_use_dev_stderr(self) -> None:
-        """stdoutを抑止してもstderrデバイスへ結果JSONを保存できること"""
+        """標準出力を無効にしても、--output /dev/stderrで結果のJSONを出力できること"""
         package = Path(cli.__file__).resolve().parents[2]
         fixture = package / 'tests/fixtures/env_press_index_sample.html'
         with tempfile.TemporaryFile() as stderr:

@@ -37,13 +37,13 @@ FIXED_FAILURE_DIAGNOSTICS = frozenset(
 
 
 def classify_failure(exc: Exception) -> tuple[str, str]:
-    """外部入力や元の例外本文を含まない固定分類を返す
+    """例外の種類に応じて、あらかじめ定めた分類と失敗理由を返す
 
     Args:
         exc: 分類する例外
 
     Returns:
-        例外の固定分類と診断理由
+        外部入力や元の例外本文を含まない分類名と失敗理由
     """
     for kind, reason in _FAILURES:
         if isinstance(exc, kind):

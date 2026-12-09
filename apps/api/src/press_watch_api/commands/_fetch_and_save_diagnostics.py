@@ -1,4 +1,4 @@
-"""取得・保存CLIの操作別の固定診断"""
+"""取得・保存CLIで操作ごとに表示するエラーメッセージ"""
 
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError, StatementError
 
@@ -23,14 +23,14 @@ DATABASE_OPERATION_FAILED_REASON = "database operation failed"
 
 
 class ScraperFailure(RuntimeError):
-    """終了コードとscraperの専用FDから受け取った固定診断"""
+    """scraperの終了コードと専用パイプで受け取ったエラーメッセージを保持する例外"""
 
     def __init__(self, code: int, diagnostic: str):
-        """子の異常終了を表す固定メッセージの組み立て
+        """scraperの異常終了を伝えるメッセージの組み立て
 
         Args:
-            code: 子の終了コード
-            diagnostic: 専用FDから受領した固定診断
+            code: scraperの終了コード
+            diagnostic: 専用パイプで受け取ったエラーメッセージ
         """
         self.diagnostic = f"{SCRAPER_COMMAND_FAILED_REASON}: exit_code={code}"
         if diagnostic:
@@ -88,7 +88,7 @@ def print_post_commit_output_error(
     target: str,
     exc: Exception,
 ) -> None:
-    """DB確定後の実行結果出力失敗をstderrへ出力
+    """DBへの保存後に結果を出力できなかったことをstderrへ報告
 
     Args:
         output: エラー文字列を書き込む出力先
@@ -161,11 +161,11 @@ def _fixed_reason(exc: Exception, allowed: tuple[tuple[str], ...], default: str)
 
     Args:
         exc: 分類する例外
-        allowed: CLIで表示可能な固定理由
-        default: 一致しない場合の固定理由
+        allowed: CLIで表示を許可した理由
+        default: 一致しない場合に表示する理由
 
     Returns:
-        診断に使う固定理由
+        診断メッセージに含める理由
     """
     for candidate in allowed:
         if exc.args == candidate:

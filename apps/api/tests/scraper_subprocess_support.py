@@ -1,4 +1,4 @@
-"""APIのscraper起動処理を、決められた出力を返す子で検証"""
+"""APIのscraper起動処理を、決められた出力を返す子プロセスで検証"""
 
 import os
 from pathlib import Path
@@ -11,11 +11,11 @@ NATIVE_STDERR_MARKER = 'dummy-private-native'
 
 
 def emit_scraper_output(scenario: str, diagnostic_fd: int) -> int:
-    """模擬scraperの通常stderrと専用パイプにテスト値を出力
+    """scraperの出力を模擬し、標準エラー出力と診断用パイプを使い分ける
 
     Args:
         scenario: 大量出力または診断出力の条件
-        diagnostic_fd: 親から渡された専用パイプの書込みFD
+        diagnostic_fd: 親プロセスから渡された診断用パイプの書き込み側のファイル記述子
 
     Returns:
         大量出力時は0、固定エラー出力時は1
@@ -30,7 +30,7 @@ def emit_scraper_output(scenario: str, diagnostic_fd: int) -> int:
 
 
 def check_native_stderr() -> None:
-    """実際の起動処理を使い、通常stderr以外の進捗・エラーを検査"""
+    """実際の起動処理を使い、専用パイプから受け取った進捗とエラーを検査"""
     from press_watch_api.commands._scraper_process import run_scraper_process
 
     completed = run_scraper_process(

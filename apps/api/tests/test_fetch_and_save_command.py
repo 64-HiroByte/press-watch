@@ -212,7 +212,7 @@ class FetchAndSaveCommandTest(unittest.TestCase):
             _stderr: object,
             _known_urls: object,
         ) -> CollectedPressReleases:
-            """固定診断を持つ子の異常終了を再現
+            """エラーメッセージを出して異常終了するscraperを再現
 
             Args:
                 _args: 模擬取得では使わないCLI引数
@@ -220,7 +220,7 @@ class FetchAndSaveCommandTest(unittest.TestCase):
                 _known_urls: 模擬取得では使わない既知URL
 
             Raises:
-                ScraperFailure: 子の異常終了を通知
+                ScraperFailure: scraperの異常終了を通知
             """
             raise fetch_and_save_env_press.ScraperFailure(
                 1, "error: exception=InvalidPressReleaseUrlError reason=invalid press release URL"
@@ -242,7 +242,7 @@ class FetchAndSaveCommandTest(unittest.TestCase):
         session_factory.assert_not_called()
 
     def test_runtime_diagnostic_omits_url_and_exception_message(self) -> None:
-        """取得対象と元例外のダミー値を診断へ転載しないこと"""
+        """取得対象と元の例外のダミー値を診断へ転載しないこと"""
         stderr = io.StringIO()
         code = main(
             ["--url", "https://example.test/dummy-private-target"],

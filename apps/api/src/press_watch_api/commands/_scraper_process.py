@@ -1,4 +1,4 @@
-"""scraper子プロセスの起動と結果・診断の回収"""
+"""scraperの子プロセスの起動と結果・診断の回収"""
 
 from contextlib import ExitStack
 import fcntl
@@ -25,18 +25,22 @@ def run_scraper_process(
     forward_progress: bool,
     public_arguments_start: int | None = None,
 ) -> subprocess.CompletedProcess[str]:
-    """scraper子プロセスのstdoutと専用診断を同時に読み取る
+    """scraperを子プロセスとして起動し、標準出力と診断用パイプを同時に読み取る
 
     Args:
         command: scraper CLIを実行するコマンド引数列
-        cwd: scraper子プロセスの作業ディレクトリ
-        env: scraper子プロセスへ渡す環境変数
-        progress_output: verbose進捗の転送先
+        cwd: scraperの作業ディレクトリ
+        env: scraperへ渡す環境変数
+        progress_output: 詳細表示時の進捗の転送先
         forward_progress: 進捗を実行中に転送するかどうか
         public_arguments_start: CLI引数の開始位置。Noneは末尾に内部引数を渡す
 
     Returns:
-        終了コード、stdoutの結果、専用FDの最後のエラー診断
+        終了コード、stdoutの結果、専用パイプで受け取った最後のエラーメッセージ
+
+    Raises:
+        OSError: パイプの準備や子プロセスの起動に失敗した場合
+        RuntimeError: 取得結果や診断の読み取り、または進捗の転送に失敗した場合
     """
 
     with ExitStack() as stack:

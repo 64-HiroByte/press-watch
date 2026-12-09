@@ -83,7 +83,7 @@ class ParsedArgs(Protocol):
         archive_month_limit: scraper CLIへ渡す月別ページ取得上限
         all_archive_months: scraper CLIへすべての月別ページ取得を指定するか
         known_release_months: 既知URLとしてDBから取得する直近月数
-        verbose: scraper CLIの進捗stderrを表示するかどうか
+        verbose: scraperの進捗を標準エラー出力に表示するかどうか
     """
 
     url: str
@@ -294,7 +294,7 @@ def _build_parser(diagnostics) -> DiagnosticParser:
     """手動取得・保存コマンドの引数定義を生成
 
     Args:
-        diagnostics: 固定の引数診断を出すストリーム
+        diagnostics: 引数エラーの出力先
 
     Returns:
         `fetch_and_save_env_press` のCLI引数を解釈するparser
@@ -398,7 +398,8 @@ def _collect_releases_from_scraper_cli(
         scraper CLIのstdout JSONから復元した取得結果
 
     Raises:
-        RuntimeError: scraper CLIが正常終了しなかった場合
+        ScraperFailure: scraper CLIが異常終了した場合
+        RuntimeError: 取得結果や診断の読み取り、または進捗の転送に失敗した場合
         json.JSONDecodeError: scraper CLIのstdoutがJSONとして読めない場合
         KeyError: scraper CLIのJSONに必要なキーがない場合
     """

@@ -500,7 +500,7 @@ class FetchAndSaveTransactionTest(unittest.TestCase):
     def test_main_preserves_non_database_error_when_rollback_fails(
         self,
     ) -> None:
-        """rollback失敗時も直前の固定診断と終了処理の診断を両方残すこと"""
+        """rollback失敗時も直前のエラーと終了処理のエラーを両方残すこと"""
 
         session = Mock(spec=Session)
         session.scalars.side_effect = ValueError("invalid release input")
@@ -521,7 +521,7 @@ class FetchAndSaveTransactionTest(unittest.TestCase):
             "reason=unexpected failure\n"
         )
         if lines[0] != expected:
-            self.fail("直前の固定診断が維持されていません。")
+            self.fail("直前のエラーメッセージが維持されていません。")
         _assert_cleanup_error_is_sanitized(
             lines[1], operation="rollback", committed=False,
         )
@@ -598,7 +598,7 @@ class FetchAndSaveTransactionTest(unittest.TestCase):
         self.assertTrue(stderr.write.called)
 
     def test_main_reports_short_write_after_commit_without_rollback(self) -> None:
-        """部分書込みを保存済みの出力失敗として報告し、rollbackしないこと"""
+        """結果を一部しか書き込めなかった場合もDBへの保存は完了したと報告し、rollbackしないこと"""
         session = Mock(spec=Session)
         buffer = io.StringIO()
         stdout = Mock(wraps=buffer)
@@ -667,7 +667,7 @@ class FetchAndSaveTransactionTest(unittest.TestCase):
         session.close.assert_called_once_with()
 
     def test_replace_with_devnull_closes_fd_when_dup2_fails(self) -> None:
-        """標準ストリーム切り替えの失敗時も破棄先FDを閉じること"""
+        """標準出力などの切り替えに失敗しても、出力を破棄するために開いたファイル記述子を閉じること"""
         with (
             patch.object(_cli_diagnostics.os, "open", return_value=99),
             patch.object(_cli_diagnostics.os, "dup2", side_effect=OSError) as duplicate,

@@ -130,7 +130,7 @@ def diagnostic_stream(arguments, standard_error):
         standard_error: 直接実行時の元のstderr
 
     Yields:
-        公開引数と、固定診断に使う出力先
+        公開引数と、診断メッセージの出力先
     """
     if not arguments or not arguments[0].startswith('--diagnostic-fd='):
         yield arguments, standard_error
@@ -148,10 +148,10 @@ def diagnostic_stream(arguments, standard_error):
 
 
 def replace_with_devnull(fd: int) -> None:
-    """指定したFDを破棄先へ切り替え
+    """指定したファイル記述子の出力を破棄するように切り替え
 
     Args:
-        fd: 差し替える標準ストリームのFD
+        fd: 差し替える標準ストリームのファイル記述子
     """
     sink = os.open(os.devnull, os.O_WRONLY)
     if sink != fd:
@@ -162,7 +162,7 @@ def replace_with_devnull(fd: int) -> None:
 
 
 def write_text(output, message: str) -> None:
-    """全文を書いてflushし、標準stdoutの失敗時は終了時の再flushを破棄
+    """全文を書き込んでバッファをフラッシュし、標準出力への書き込みに失敗した場合は終了時の再出力を防ぐ
 
     Args:
         output: 結果、ヘルプ、または診断を書き込むストリーム
@@ -196,7 +196,7 @@ def write_diagnostic(output, message: str) -> None:
 
     Args:
         output: 診断の出力先
-        message: アプリが組み立てた固定診断またはヘルプ
+        message: CLIが組み立てた診断メッセージまたはヘルプ
     """
     try:
         write_text(output, message)
@@ -235,7 +235,7 @@ class DiagnosticParser(argparse.ArgumentParser):
         self.reject('invalid arguments. See --help.')
 
     def reject(self, reason: str):
-        """固定理由で引数を拒否
+        """あらかじめ定めた理由を表示して引数を拒否
 
         Args:
             reason: CLIが定義する固定の拒否理由

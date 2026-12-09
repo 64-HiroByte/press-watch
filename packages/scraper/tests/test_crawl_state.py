@@ -589,7 +589,7 @@ class CrawlStateTest(unittest.TestCase):
         fetcher.assert_not_called()
 
     def test_resume_sanitizes_legacy_failure_before_page_validation_writes(self) -> None:
-        """別ページの検証失敗で再保存されるmanifestから旧自由文を取り除くこと"""
+        """別のページの検証に失敗しても、再保存したmanifestに旧形式の失敗メッセージを残さないこと"""
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir) / 'state'
             state = _create_state(root)
