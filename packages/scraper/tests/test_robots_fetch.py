@@ -2,6 +2,7 @@
 
 from email.message import Message
 from functools import partial
+from http.client import IncompleteRead
 from io import BytesIO
 from pathlib import Path
 import tempfile
@@ -9,9 +10,9 @@ import unittest
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import Request
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
-from press_watch_scraper import env_press as env
+from press_watch_scraper import __main__ as cli, env_press as env
 from cli_test_support import _FakeClock, _archive_html_by_url, _run_cli_raw
 
 
@@ -330,7 +331,7 @@ class RobotsFetchTest(unittest.TestCase):
                 code, stdout, stderr = _run_cli_raw(*args, '--resume')
                 self.assertEqual(code, 1)
                 self.assertEqual(stdout, '')
-                self.assertIn('disallowed', stderr)
+                self.assertIn('robots check failed', stderr)
                 self.assertEqual(opened.call_count, 1)
                 self.assertTrue(
                     opened.call_args.args[1].full_url.endswith('/robots.txt'),
@@ -371,13 +372,44 @@ class RobotsFetchTest(unittest.TestCase):
             self.assertEqual(opened.call_count, 2)
 
     def test_normal_cli_failure_has_no_success_json(self) -> None:
-        """通常取得で禁止時に失敗を返し成功JSONを出力しないこと"""
-        with patch.object(
-            env._RateLimitedHTTPSHandler, 'do_open',
-            return_value=Response(b'User-agent: *\nDisallow: /'),
-        ) as opened:
-            code, stdout, stderr = _run_cli_raw('--url', 'https://example.com/press/')
-            self.assertEqual(code, 1)
-            self.assertEqual(stdout, '')
-            self.assertIn('RobotsCheckError', stderr)
-            self.assertEqual(opened.call_count, 1)
+        """robots.txtの確認に失敗した理由を区別し、対象ページ取得前に終了すること"""
+        invalid_length = Response(b'')
+        invalid_length.headers['Content-Length'] = 'dummy-private'
+        short_body = Response(b'')
+        short_body.headers['Content-Length'] = '10'
+        interrupted_body = Response(b'')
+        interrupted_body.read = Mock(side_effect=IncompleteRead(b'dummy-private', 10))
+        redirect = Response(b'')
+        redirect.code, redirect.msg = 302, 'dummy-private'
+        redirect.headers['Location'] = '/dummy-private'
+        for response, reason in (
+            (Response(b'User-agent: *\nDisallow: /'), 'disallowed'),
+            (URLError('dummy-private'), 'fetch failed'),
+            (HTTPError('https://example.com/robots.txt', 503, 'dummy-private', {}, None),
+             'HTTP error status=503'),
+            (invalid_length, 'invalid response'),
+            (short_body, 'invalid response'),
+            (interrupted_body, 'invalid response'),
+            (Response(b'dummy-private'), 'invalid response'),
+            (redirect, 'redirect rejected'),
+        ):
+            with self.subTest(reason=reason), patch.object(
+                env._RateLimitedHTTPSHandler, 'do_open', side_effect=(response,),
+            ) as opened:
+                code, stdout, stderr = _run_cli_raw('--url', 'https://example.com/press/')
+                self.assertEqual((code, stdout), (1, ''))
+                self.assertIn(f'RobotsCheckError reason=robots check failed: {reason}', stderr)
+                self.assertNotIn('dummy-private', stderr)
+                self.assertEqual(opened.call_count, 1)
+
+    def test_robots_progress_output_failure_is_not_reported_as_fetch_failure(self) -> None:
+        """robots.txtの取得要求を送る前に進捗を出力できなかった場合、元の例外の詳細を表示しないこと"""
+        with (
+            patch.object(cli, 'write_text', side_effect=BrokenPipeError('dummy-private')),
+            patch.object(env._RateLimitedHTTPSHandler, 'do_open') as opened,
+        ):
+            code, stdout, stderr = _run_cli_raw('--url', 'https://example.com/press/', '--verbose')
+        self.assertEqual((code, stdout), (1, ''))
+        self.assertIn('progress output failed', stderr)
+        self.assertNotIn('dummy-private', stderr)
+        opened.assert_not_called()

@@ -14,7 +14,6 @@ from ._crawl_state_manifest import (
     MANIFEST_VERSION,
     PAGES_DIRECTORY_NAME,
     archive_page_file,
-    failure_reason,
     new_page,
     timestamp,
     utc_now,
@@ -29,6 +28,9 @@ from ._crawl_state_storage import (
     validate_existing_state_directory,
     validate_state_file,
     validated_cleanup_entries,
+)
+from ._failure_diagnostics import (
+    FIXED_FAILURE_DIAGNOSTICS, LEGACY_FAILURE_DIAGNOSTIC, classify_failure,
 )
 from .env_press import (
     ArchiveMonthLink,
@@ -182,6 +184,12 @@ class CrawlState:
             expected_mode=expected_mode,
             expected_limit=expected_limit,
         )
+        for page in manifest_value['pages']:
+            failure = page['failure']
+            if failure is not None:
+                # ページの検証中にも再保存されるため、先に旧形式の失敗メッセージを置き換える。
+                if (failure['exception'], failure['reason']) not in FIXED_FAILURE_DIAGNOSTICS:
+                    failure['exception'], failure['reason'] = LEGACY_FAILURE_DIAGNOSTIC
         state = cls(
             root,
             manifest_value,
@@ -294,7 +302,7 @@ class CrawlState:
         if page['status'] in {'saved', 'parsing', 'parsed', 'parse_failed'}:
             html = self._read_valid_page(page)
             if progress is not None:
-                progress(f'reusing saved crawl page: {url}')
+                progress(f"reusing saved crawl page: {page['id']}")
             return html
 
         now = self._now()
@@ -305,10 +313,9 @@ class CrawlState:
         page['updated_at'] = now
         self._touch(now)
         self._write_manifest()
-        if progress is not None:
-            progress(f'fetching crawl page: {url}')
-
         try:
+            if progress is not None:
+                progress(f"fetching crawl page: {page['id']}")
             html = fetcher(url)
         except Exception as exc:
             self._record_failure(page, 'fetch_failed', 'fetch', exc)
@@ -337,7 +344,7 @@ class CrawlState:
         self._touch(now)
         self._write_manifest()
         if progress is not None:
-            progress(f'saved crawl page: {url}')
+            progress(f"saved crawl page: {page['id']}")
         return html
 
     def mark_parsing(self, url: str) -> None:
@@ -453,7 +460,7 @@ class CrawlState:
             page_path = self.root / page['file']
             if page_path.is_symlink():
                 raise CrawlStateError(
-                    f'saved crawl page must not be a symlink: {page["id"]}'
+                    'saved crawl page must not be a symlink'
                 )
             if page['status'] in reusable_statuses:
                 try:
@@ -467,15 +474,14 @@ class CrawlState:
                     )
                     if not self._refetch_invalid_pages:
                         raise CrawlStateError(
-                            f'crawl page cannot be reused: {page["id"]}'
+                            'crawl page cannot be reused. Use --refetch-invalid-pages'
                         ) from exc
             elif (
                 page['status'] in refetch_required_statuses
                 and not self._refetch_invalid_pages
             ):
                 raise CrawlStateError(
-                    'crawl page requires --refetch-invalid-pages: '
-                    f'{page["id"]}'
+                    'crawl page requires --refetch-invalid-pages'
                 )
 
     def _page_for_url(self, url: str) -> dict[str, Any]:
@@ -494,7 +500,7 @@ class CrawlState:
         for page in self._manifest['pages']:
             if page['url'] == url:
                 return page
-        raise CrawlStateError(f'page URL is not registered in manifest: {url}')
+        raise CrawlStateError('page URL is not registered in manifest')
 
     def _set_page_status(self, url: str, status_value: str) -> None:
         """ページ状態を更新してmanifestへ保存
@@ -530,10 +536,11 @@ class CrawlState:
 
         now = self._now()
         page['status'] = status_value
+        label, reason = classify_failure(exc)
         page['failure'] = {
             'stage': stage,
-            'exception': type(exc).__name__,
-            'reason': failure_reason(exc),
+            'exception': label,
+            'reason': reason,
             'occurred_at': now,
         }
         page['updated_at'] = now

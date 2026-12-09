@@ -158,9 +158,7 @@ def validated_cleanup_entries(
         if _is_internal_temporary_file(entry, {MANIFEST_FILENAME}):
             temporary_paths.append(entry)
             continue
-        raise CrawlStateError(
-            f'unmanaged crawl state entry: {entry.name}'
-        )
+        raise CrawlStateError('unmanaged crawl state entry')
 
     expected_page_names = {path.name for path in expected_page_paths}
     for entry in pages_directory.iterdir():
@@ -169,9 +167,7 @@ def validated_cleanup_entries(
         if _is_internal_temporary_file(entry, expected_page_names):
             temporary_paths.append(entry)
             continue
-        raise CrawlStateError(
-            f'unmanaged crawl state entry: {entry.name}'
-        )
+        raise CrawlStateError('unmanaged crawl state entry')
 
     for temporary_path in temporary_paths:
         validate_state_file(temporary_path, 'crawl state temporary file')

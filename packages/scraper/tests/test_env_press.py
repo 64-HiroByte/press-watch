@@ -9,13 +9,6 @@ from press_watch_scraper.env_press import (
     parse_press_releases,
 )
 
-from scraper_test_constants import (
-    DIAGNOSTIC_HTML_URL_PREFIX_CASES,
-    DIAGNOSTIC_USERNAME,
-    ENV_HOST,
-    MAY_ARCHIVE_PATH,
-)
-
 
 EXPECTED_PRESS_URL = 'https://www.env.go.jp/press/press_00001.html'
 EXPECTED_OLD_STYLE_PRESS_URL = 'https://www.env.go.jp/press/111111_00001.html'
@@ -457,7 +450,7 @@ class EnvPressParserTest(unittest.TestCase):
         self.assertEqual(items[0].url, EXPECTED_ABSOLUTE_PRESS_URL)
 
     def test_parse_press_releases_rejects_unsafe_urls(self) -> None:
-        """不正な発表URLを理由と対象付きの例外で拒否すること"""
+        """不正な発表URLを固定の検証理由で拒否すること"""
 
         cases = (
             ('javascript:alert(1)', 'unsupported_scheme'),
@@ -494,45 +487,9 @@ class EnvPressParserTest(unittest.TestCase):
                         )
                     )
 
-                message = str(raised.exception)
-                self.assertIn(f'validation={reason}', message)
-                self.assertIn('page_url=', message)
-                self.assertIn(f'title={EXPECTED_TITLE!r}', message)
-                self.assertIn('href=', message)
-                self.assertNotIn('user:password', message)
-
-    def test_press_release_url_error_redacts_credentials(self) -> None:
-        """接頭辞や認証部分に制御文字がある発表URLも拒否し、認証情報を伏せること"""
-
-        for prefix, expected_prefix in DIAGNOSTIC_HTML_URL_PREFIX_CASES:
-            for password in (
-                'secret',
-                'secret@credential-tail',
-                'secret tail',
-                'secret\ttail',
-                'secret\ntail',
-                'secret\r\ntail',
-                'secret\x1btail',
-                'secret@credential-tail tail',
-            ):
-                with self.subTest(prefix=prefix, password=password):
-                    href = f'{prefix}{DIAGNOSTIC_USERNAME}:{password}@{ENV_HOST}/press/1'
-                    with self.assertRaises(InvalidPressReleaseUrlError) as raised:
-                        parse_press_releases(
-                            _press_release_block('2026年05月01日発表', href)
-                        )
-
-                    message = str(raised.exception)
-                    reason = (
-                        'unsafe_character'
-                        if any(c.isspace() or ord(c) < 0x20 for c in prefix + password)
-                        else 'credentials_not_allowed'
-                    )
-                    self.assertIn(f'validation={reason}', message)
-                    self.assertIn(f'{expected_prefix}[redacted]@{ENV_HOST}/press/1', message)
-                    self.assertNotIn(DIAGNOSTIC_USERNAME, message)
-                    self.assertNotIn('secret', message)
-                    self.assertNotIn('credential-tail', message)
+                self.assertEqual(
+                    str(raised.exception), f'invalid press release URL: validation={reason}',
+                )
 
     def test_parse_press_releases_stops_instead_of_returning_partial_data(
         self,
@@ -644,7 +601,7 @@ class EnvPressParserTest(unittest.TestCase):
         self.assertEqual(links[0].url, EXPECTED_MONTH_URL)
 
     def test_parse_archive_month_links_rejects_unsafe_urls(self) -> None:
-        """不正な月別URLを理由と対象付きの例外で拒否すること"""
+        """不正な月別URLを固定の検証理由で拒否すること"""
 
         cases = (
             (
@@ -677,48 +634,9 @@ class EnvPressParserTest(unittest.TestCase):
                         _archive_month_link('2026年5月', href)
                     )
 
-                message = str(raised.exception)
-                self.assertIn(f'validation={reason}', message)
-                self.assertIn('page_url=', message)
-                self.assertIn('archive_month=2026-05', message)
-                self.assertIn('href=', message)
-                self.assertNotIn('user:password', message)
-
-    def test_archive_month_url_error_redacts_credentials(self) -> None:
-        """接頭辞や認証部分に制御文字がある月別URLも拒否し、認証情報を伏せること"""
-
-        for prefix, expected_prefix in DIAGNOSTIC_HTML_URL_PREFIX_CASES:
-            for password in (
-                'secret',
-                'secret@credential-tail',
-                'secret tail',
-                'secret\ttail',
-                'secret\ntail',
-                'secret\r\ntail',
-                'secret\x1btail',
-                'secret@credential-tail tail',
-            ):
-                with self.subTest(prefix=prefix, password=password):
-                    href = (
-                        f'{prefix}{DIAGNOSTIC_USERNAME}:{password}'
-                        f'@{ENV_HOST}{MAY_ARCHIVE_PATH}'
-                    )
-                    with self.assertRaises(InvalidArchiveMonthUrlError) as raised:
-                        parse_archive_month_links(_archive_month_link('2026年5月', href))
-
-                    message = str(raised.exception)
-                    reason = (
-                        'unsafe_character'
-                        if any(c.isspace() or ord(c) < 0x20 for c in prefix + password)
-                        else 'credentials_not_allowed'
-                    )
-                    self.assertIn(f'validation={reason}', message)
-                    self.assertIn(
-                        f'{expected_prefix}[redacted]@{ENV_HOST}{MAY_ARCHIVE_PATH}', message
-                    )
-                    self.assertNotIn(DIAGNOSTIC_USERNAME, message)
-                    self.assertNotIn('secret', message)
-                    self.assertNotIn('credential-tail', message)
+                self.assertEqual(
+                    str(raised.exception), f'invalid archive month URL: validation={reason}',
+                )
 
     # 不完全なHTMLや想定外の表記はスキップする。
     def test_parse_press_releases_skips_invalid_date(self) -> None:

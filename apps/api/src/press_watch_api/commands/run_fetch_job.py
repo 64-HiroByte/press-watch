@@ -1,10 +1,8 @@
-"""定期取得のTLS・DB排他・時間上限とプロセス群の停止監督"""
+"""定期取得のTLS接続、DBロック、実行時間、子プロセスの停止を管理"""
 
-import argparse
 from collections.abc import Mapping, Sequence
 import ctypes
 import importlib.util
-import fcntl
 import io
 import os
 import signal
@@ -19,6 +17,14 @@ from sqlalchemy.engine import make_url
 from press_watch_api.config import DATABASE_URL_ENV
 from press_watch_api.db_tls import certificate_environment
 
+from ._cli_diagnostics import (
+    STDERR_FD,
+    DiagnosticParser,
+    _DiagnosticStream,
+    replace_with_devnull,
+    write_nonblocking,
+)
+
 LOCK_KEY = 0x5052455353574154
 PR_SET_CHILD_SUBREAPER = 36
 HEARTBEAT_SECONDS = 5
@@ -29,7 +35,7 @@ SUPERVISOR_FAILURE_REASON = 'supervisor_failed_save_state_unknown'
 
 
 def connection_environment(environment: Mapping[str, str]) -> dict[str, str]:
-    """対象URLのTLSを検証し、親のlibpq設定を取り除いた接続環境を生成
+    """対象URLのTLSを検証し、親プロセスのlibpq設定を取り除いた接続環境を生成
 
     Args:
         environment: 明示された対象URLとCAを含む継承元環境
@@ -82,30 +88,26 @@ def connection_environment(environment: Mapping[str, str]) -> dict[str, str]:
 
 
 def _report(reason: str, code: int) -> None:
-    """停止監督を待たせず、秘密値を含まない結果をstderrへ出力
+    """停止処理を遅らせないよう、stderrの空きを待たずに終了理由と終了コードを出力
 
     Args:
         reason: 固定の終了理由
         code: プロセス終了コード
     """
     message = f'job reason={reason} exit_code={code}\n'
+    if sys.stderr is None:
+        return
     if isinstance(sys.stderr, io.StringIO):
         sys.stderr.write(message)
         return
     try:
-        descriptor = sys.stderr.fileno()
-        flags = fcntl.fcntl(descriptor, fcntl.F_GETFL)
-        try:
-            fcntl.fcntl(descriptor, fcntl.F_SETFL, flags | os.O_NONBLOCK)
-            os.write(descriptor, message.encode('utf-8'))
-        finally:
-            fcntl.fcntl(descriptor, fcntl.F_SETFL, flags)
+        write_nonblocking(sys.stderr.fileno(), message)
     except (OSError, ValueError):
         pass
 
 
 def _lock_worker(expected_identity: tuple[str, str] | None = None) -> int:
-    """同一物理接続でロック保持と照会を行う隔離プロセス
+    """同じDB接続でロックを保持し、定期的に接続を確認する子プロセス
 
     Args:
         expected_identity: 診断時に照合するロール名・DB名、取得時はNone
@@ -115,9 +117,13 @@ def _lock_worker(expected_identity: tuple[str, str] | None = None) -> int:
     """
     import psycopg
 
-    channel = socket.socket(fileno=int(os.environ['PRESSWATCH_LOCK_FD']))
-    channel.settimeout(HEARTBEAT_SECONDS)
+    channel = None
     try:
+        fd = int(os.environ['PRESSWATCH_LOCK_FD'])
+        if fd < 3:
+            return 1
+        channel = socket.socket(fileno=fd)
+        channel.settimeout(HEARTBEAT_SECONDS)
         url = make_url(os.environ[DATABASE_URL_ENV])
         with psycopg.connect(
             host=url.host,
@@ -155,12 +161,14 @@ def _lock_worker(expected_identity: tuple[str, str] | None = None) -> int:
                     channel.send(b'alive')
     except Exception:
         try:
-            channel.send(b'failed')
+            if channel is not None:
+                channel.send(b'failed')
         except OSError:
             pass
         return 1
     finally:
-        channel.close()
+        if channel is not None:
+            channel.close()
 
 
 def _signal_group(process: subprocess.Popen, number: int) -> None:
@@ -177,13 +185,13 @@ def _signal_group(process: subprocess.Popen, number: int) -> None:
 
 
 def _group_alive(process: subprocess.Popen) -> bool:
-    """直接の子とLinuxで引き取った子孫を回収し、残存群を確認
+    """終了した子プロセスを回収し、同じプロセスグループに残っているプロセスがあるか確認
 
     Args:
-        process: 取得プロセス群のリーダー
+        process: 取得処理のプロセスグループのリーダー
 
     Returns:
-        回収できていないプロセス群が残っていればTrue
+        グループ内にプロセスが残っていればTrue
     """
     process.poll()
     if process.returncode is not None:
@@ -210,14 +218,14 @@ def supervise(
     check_only: bool = False,
     expected_identity: tuple[str, str] | None = None,
 ) -> int:
-    """DB照会・ログ出力から独立して取得の期限と排他保持を監督
+    """DBへの問い合わせやログ出力を待たずに、取得の期限とロックの保持状況を監視
 
     Args:
-        command: 新規セッションで実行する既存取得CLI
+        command: 新しいセッションで実行する取得・保存CLIのコマンド
         environment: CAファイル指定を含む検証済み接続環境
-        lock_command: テスト用の合成ロック保持コマンド、通常は内部入口
+        lock_command: ロック保持プロセスの起動コマンド。テストで差し替える場合に指定
         timeout: 監督開始からの実行時間上限
-        grace: 取得群への停止通知から強制終了までの猶予
+        grace: 取得処理のプロセスグループへの停止通知から強制終了までの猶予
         heartbeat_timeout: ロック保持プロセスからの最大無応答時間
         check_only: ロック取得・解放の確認だけを行うか
         expected_identity: 診断時に同じ接続で照合するロール名・DB名
@@ -294,11 +302,25 @@ def supervise(
                 message = parent.recv(100)
             except BlockingIOError:
                 message = None
+            except ConnectionResetError:
+                reason = 'lock_lost'
+                break
+            lock_exited = lock_process.poll() is not None
+            if lock_exited:
+                # 終了直前の競合や失敗の通知を確認する。ロックを保持していないため取得は開始しない。
+                try:
+                    while message in (None, b'locked', b'alive'):
+                        message = parent.recv(100)
+                except (BlockingIOError, ConnectionResetError):
+                    message = None
             if message == b'conflict':
                 code, reason = 3, 'lock_conflict'
                 break
             if message == b'failed':
                 reason = 'lock_failed'
+                break
+            if lock_exited:
+                reason = 'lock_lost'
                 break
             if message in (b'locked', b'alive'):
                 last_response = now
@@ -314,9 +336,6 @@ def supervise(
                     start_new_session=True,
                     stdin=subprocess.DEVNULL,
                 )
-            if lock_process.poll() is not None:
-                reason = 'lock_lost'
-                break
             if worker is not None and worker.poll() is not None:
                 code = 0 if worker.returncode == 0 else 1
                 reason = (
@@ -337,7 +356,7 @@ def supervise(
             while _group_alive(worker) and time.monotonic() < until:
                 time.sleep(.02)
             _signal_group(worker, signal.SIGKILL)
-            # 強制終了後は全群の回収を先に行い、ロックを後から解放する。
+            # 取得プロセスと同じグループの全プロセスを回収してから、ロックの解放を要求する。
             while _group_alive(worker):
                 time.sleep(.02)
         if lock_process is not None:
@@ -371,13 +390,14 @@ def supervise(
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    """準備・接続確認・実取得を区別して監督入口を実行
+    """指定された引数に応じて、準備、DB接続の確認、記事の取得のいずれかを実行
 
     Args:
         argv: プログラム名を除くCLI引数
 
     Returns:
-        準備・接続確認・取得成功0、引数2、競合3、期限124、signal130/143、他1
+        準備・接続確認・取得成功0、診断を出せた引数エラー2、競合3、
+        期限124、signal130/143、その他の異常1
     """
     started = time.monotonic()
     arguments = list(sys.argv[1:] if argv is None else argv)
@@ -387,7 +407,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         expected = (arguments[1], arguments[2]) if len(arguments) == 3 else None
         return _lock_worker(expected)
     from press_watch_api.commands import fetch_and_save_env_press as fetch
-    parser = argparse.ArgumentParser()
+    error_output = sys.stderr
+    if error_output is not None and not isinstance(error_output, io.StringIO):
+        error_output = _DiagnosticStream(error_output.fileno())
+    parser = DiagnosticParser(error_output)
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument('--prepare-only', action='store_true')
     modes.add_argument('--check-db-only', action='store_true')
@@ -397,23 +420,23 @@ def main(argv: Sequence[str] | None = None) -> int:
     expected_identity = None
     if options.check_db_only:
         if not options.expected_db_user or not options.expected_db_name:
-            parser.error(
+            parser.reject(
                 '--check-db-only requires --expected-db-user and --expected-db-name',
             )
         expected_identity = (options.expected_db_user, options.expected_db_name)
     elif options.expected_db_user is not None or options.expected_db_name is not None:
-        parser.error('identity expectations require --check-db-only')
-    fetch_parser = fetch._build_parser()
+        parser.reject('identity expectations require --check-db-only')
+    fetch_parser = fetch._build_parser(error_output)
     args = fetch_parser.parse_args(rest)
     fetch._validate_args(fetch_parser, args)
     if args.archive_month_limit is not None and args.archive_month_limit < 0:
-        fetch_parser.error('--archive-month-limit must be greater than or equal to 0.')
+        fetch_parser.reject('--archive-month-limit must be greater than or equal to 0.')
     if (
         args.from_file is not None
         and args.archive_month_limit is not None
         and args.archive_month_limit > 0
     ):
-        fetch_parser.error('--from-file cannot be used with --archive-month-limit.')
+        fetch_parser.reject('--from-file cannot be used with --archive-month-limit.')
     if options.prepare_only:
         required_modules = ('psycopg', 'sqlalchemy')
         if (
@@ -427,7 +450,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 0
     try:
         env = connection_environment(os.environ)
-        # APIと同じCAの寿命を利用し、子だけへ対象の接続設定を渡す。
+        # 子プロセスがDB接続を使い終えるまで、一時的なCA証明書を残す。
         with certificate_environment():
             env['PGSSLROOTCERT'] = os.environ['PGSSLROOTCERT']
             try:
@@ -447,4 +470,9 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 
 if __name__ == '__main__':
-    raise SystemExit(main())
+    try:
+        if sys.stderr is None or sys.argv[1:2] == ['--lock-worker']:
+            replace_with_devnull(STDERR_FD)
+        raise SystemExit(main())
+    except OSError:
+        raise SystemExit(1) from None

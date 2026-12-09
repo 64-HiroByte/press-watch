@@ -19,7 +19,6 @@ from urllib.request import (
 from bs4 import BeautifulSoup
 from bs4.element import AttributeValueList, Tag
 
-from ._diagnostics import redact_url_credentials
 from ._robots import RobotsCheckError, parse_robots
 
 
@@ -38,7 +37,6 @@ HTTP_URL_SCHEMES = frozenset({'http', 'https'})
 UNSAFE_ASCII_URL_CHARACTERS = frozenset('<>"\\^`{|}')
 UNSAFE_REDIRECT_REASON = 'redirect target rejected'
 INVALID_PERCENT_ESCAPE_RE = re.compile(r'%(?![0-9A-Fa-f]{2})')
-MAX_DIAGNOSTIC_VALUE_LENGTH = 200
 MAX_ROBOTS_BODY_BYTES = 512 * 1024
 
 CLASS_ARCHIVE_MONTH_LINK = 'c-table-month__col__link'
@@ -74,6 +72,7 @@ UrlValidationReason = Literal[
     'unsafe_character',
     'invalid_percent_escape',
     'invalid_host_or_port',
+    'cross_origin',
 ]
 
 
@@ -113,12 +112,8 @@ class _RequestRateLimiter:
         self._request_count = 0
         self._robots_cache: dict[tuple[str, str, int] | None, RobotFileParser] = {}
 
-    def wait(self, target_url: str = '') -> None:
-        """次のHTTP要求を開始できるまで待機
-
-        Args:
-            target_url: 次に要求を送るURL
-        """
+    def wait(self) -> None:
+        """次のHTTP要求を開始できるまで待機"""
 
         request_number = self._request_count + 1
         while self._last_request_started_at is not None:
@@ -128,7 +123,7 @@ class _RequestRateLimiter:
                 break
             self._notify_progress(
                 f'waiting {remaining_seconds:g}s before request '
-                f'{request_number}: {target_url}'
+                f'{request_number}'
             )
             self._sleeper(remaining_seconds)
 
@@ -141,7 +136,7 @@ class _RequestRateLimiter:
         elapsed_since_first = progress_time - first_request_started_at
         self._notify_progress(
             f'request {request_number} started at '
-            f'+{elapsed_since_first:.3f}s: {target_url}'
+            f'+{elapsed_since_first:.3f}s'
         )
         request_started_at = self._clock()
         if self._first_request_started_at is None:
@@ -190,7 +185,7 @@ class _RateLimitedHTTPHandler(HTTPHandler):
 
         if self._before_request is not None:
             self._before_request(req)
-        self._rate_limiter.wait(req.full_url)
+        self._rate_limiter.wait()
         return self.do_open(http.client.HTTPConnection, req)
 
 
@@ -224,7 +219,7 @@ class _RateLimitedHTTPSHandler(HTTPSHandler):
 
         if self._before_request is not None:
             self._before_request(req)
-        self._rate_limiter.wait(req.full_url)
+        self._rate_limiter.wait()
         return self.do_open(
             http.client.HTTPSConnection,
             req,
@@ -323,7 +318,7 @@ class _SameOriginRedirectHandler(HTTPRedirectHandler):
         code: int,
         headers: Any,
         newurl: str,
-        reason: str,
+        reason: UrlValidationReason,
     ) -> NoReturn:
         """拒否するリダイレクトのレスポンスを閉じて例外を送出
 
@@ -346,7 +341,7 @@ class _SameOriginRedirectHandler(HTTPRedirectHandler):
             f'{UNSAFE_REDIRECT_REASON}: validation={reason}',
             headers,
             None,
-        )
+        ) from _InvalidUrlError(reason)
 
 
 @dataclass(frozen=True)
@@ -461,6 +456,7 @@ def fetch_press_page_html(
     Raises:
         InvalidFetchUrlError: 取得対象URLが取得条件を満たさない場合
         RobotsCheckError: robotsの禁止または確認不能の場合
+        HTTPError: HTTPエラー。応答は解放済み
     """
 
     try:
@@ -468,8 +464,7 @@ def fetch_press_page_html(
     except _InvalidUrlError as exc:
         raise InvalidFetchUrlError(
             'invalid fetch URL: '
-            f'validation={exc.reason} '
-            f'url={_diagnostic_value(url)}'
+            f'validation={exc.reason}'
         ) from exc
 
     request = Request(
@@ -486,14 +481,18 @@ def fetch_press_page_html(
         """
         _check_robots(request, timeout, rate_limiter)
 
-    with _open_same_origin_url(
-        request,
-        timeout,
-        rate_limiter=rate_limiter,
-        before_request=check,
-    ) as response:
-        charset = response.headers.get_content_charset() or CHARSET
-        return response.read().decode(charset, errors='replace')
+    try:
+        with _open_same_origin_url(
+            request,
+            timeout,
+            rate_limiter=rate_limiter,
+            before_request=check,
+        ) as response:
+            charset = response.headers.get_content_charset() or CHARSET
+            return response.read().decode(charset, errors='replace')
+    except HTTPError as exc:
+        exc.close()
+        raise
 
 
 def crawl_press_releases(
@@ -591,7 +590,7 @@ def crawl_press_releases(
         if progress is not None:
             progress(
                 f'archive page {page_number}/{archive_page_count}: '
-                f'{archive_link.url}'
+                f'{archive_link.year:04d}-{archive_link.month:02d}'
             )
         page_releases = _fetch_archive_page_releases(
             archive_link,
@@ -668,10 +667,7 @@ def parse_press_releases(
             except _InvalidUrlError as exc:
                 raise InvalidPressReleaseUrlError(
                     'invalid press release URL: '
-                    f'validation={exc.reason} '
-                    f'page_url={_diagnostic_value(base_url)} '
-                    f'title={_diagnostic_value(title)} '
-                    f'href={_diagnostic_value(href)}'
+                    f'validation={exc.reason}'
                 ) from exc
 
             items.append(
@@ -721,10 +717,7 @@ def parse_archive_month_links(
         except _InvalidUrlError as exc:
             raise InvalidArchiveMonthUrlError(
                 'invalid archive month URL: '
-                f'validation={exc.reason} '
-                f'page_url={_diagnostic_value(base_url)} '
-                f'archive_month={_year_month_label(match)} '
-                f'href={_diagnostic_value(href)}'
+                f'validation={exc.reason}'
             ) from exc
         if not _has_same_origin(
             base_url,
@@ -732,11 +725,8 @@ def parse_archive_month_links(
         ):
             raise InvalidArchiveMonthUrlError(
                 'invalid archive month URL: '
-                'validation=cross_origin '
-                f'page_url={_diagnostic_value(base_url)} '
-                f'archive_month={_year_month_label(match)} '
-                f'href={_diagnostic_value(href)}'
-            )
+                'validation=cross_origin'
+            ) from _InvalidUrlError('cross_origin')
 
         year = int(match.group('year'))
         month = int(match.group('month'))
@@ -951,42 +941,6 @@ def _unsafe_url_reason(value: str) -> UrlValidationReason | None:
     return None
 
 
-def _diagnostic_value(value: str) -> str:
-    """エラー表示用の値を伏字・引用付きの1行・最大長付きで整形
-
-    制御文字は空白へ潰さずエスケープ表記にし、後段の伏字処理でもURL構造を保持する。
-
-    Args:
-        value: エラーの調査情報として表示する値
-
-    Returns:
-        認証情報を伏せ、制御文字をエスケープした引用付きの1行文字列
-    """
-
-    redacted_value = redact_url_credentials(value)
-    rendered_value = repr(redacted_value)
-    if len(rendered_value) > MAX_DIAGNOSTIC_VALUE_LENGTH:
-        rendered_value = (
-            rendered_value[:MAX_DIAGNOSTIC_VALUE_LENGTH - 4]
-            + '...'
-            + rendered_value[0]
-        )
-    return rendered_value
-
-
-def _year_month_label(match: re.Match[str]) -> str:
-    """月別リンクの正規表現結果を年月表示へ変換
-
-    Args:
-        match: 月別リンクのaria-labelに一致した正規表現結果
-
-    Returns:
-        `YYYY-MM` 形式の年月
-    """
-
-    return f"{int(match.group('year')):04}-{int(match.group('month')):02}"
-
-
 def _has_same_origin(base_url: str, target_url: str) -> bool:
     """2つのURLが同一オリジンか判定
 
@@ -1104,13 +1058,24 @@ def _check_robots(
                     or media_type != 'text/plain'
                 ):
                     raise RobotsCheckError('robots check failed: unexpected response')
-                body = response.read(MAX_ROBOTS_BODY_BYTES + 1)
+                try:
+                    body = response.read(MAX_ROBOTS_BODY_BYTES + 1)
+                except http.client.IncompleteRead as exc:
+                    raise RobotsCheckError('robots check failed: incomplete body') from exc
                 if len(body) > MAX_ROBOTS_BODY_BYTES:
                     raise RobotsCheckError('robots check failed: body too large')
                 content_length = response.headers.get('Content-Length')
-                if content_length is not None and int(content_length) != len(body):
-                    raise RobotsCheckError('robots check failed: incomplete body')
-                parser = parse_robots(body)
+                if content_length is not None:
+                    try:
+                        expected_length = int(content_length)
+                    except ValueError as exc:
+                        raise RobotsCheckError('robots check failed: invalid response') from exc
+                    if expected_length != len(body):
+                        raise RobotsCheckError('robots check failed: incomplete body')
+                try:
+                    parser = parse_robots(body)
+                except RobotsCheckError as exc:
+                    raise RobotsCheckError('robots check failed: invalid response') from exc
         except RobotsCheckError:
             raise
         except HTTPError as exc:
