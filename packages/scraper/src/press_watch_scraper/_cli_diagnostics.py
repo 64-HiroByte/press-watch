@@ -5,6 +5,102 @@ from contextlib import contextmanager
 import io
 import os
 import sys
+from typing import get_args
+from urllib.error import HTTPError, URLError
+
+from ._crawl_state_manifest import CrawlStateError
+from ._failure_diagnostics import classify_failure
+from .env_press import (
+    UNSAFE_REDIRECT_REASON,
+    InvalidArchiveMonthUrlError,
+    InvalidFetchUrlError,
+    InvalidPressReleaseUrlError,
+    RobotsCheckError,
+    UrlValidationReason,
+    _InvalidUrlError,
+)
+
+
+_URL_REASONS = get_args(UrlValidationReason)
+_CRAWL_REASONS = (
+    'crawl state manifest version is unsupported',
+    'crawl start URL does not match manifest',
+    'crawl mode does not match manifest',
+    'crawl month limit does not match manifest',
+    'archive page plan does not match crawl state manifest',
+    'crawl page cannot be reused. Use --refetch-invalid-pages',
+    'crawl page requires --refetch-invalid-pages',
+    'saved crawl page must not be a symlink',
+    'crawl state directory must not be a symlink',
+    'crawl state pages directory is invalid',
+)
+
+
+def describe_failure(exc: Exception) -> tuple[str, str]:
+    """例外を分類し、表示を許可した情報だけで失敗理由を組み立てる
+
+    Args:
+        exc: 実行時の失敗
+
+    Returns:
+        例外の分類名と失敗理由
+    """
+    label, reason = classify_failure(exc)
+    cause = exc.__cause__
+    if getattr(exc, '_presswatch_progress_output_failed', False) is True:
+        return label, 'progress output failed'
+    if isinstance(exc, RobotsCheckError):
+        for fixed_reason in ('robots check failed: disallowed', 'robots check failed: redirect rejected'):
+            if exc.args == (fixed_reason,):
+                return label, fixed_reason
+        if exc.args == ('robots check failed: HTTP error',) and isinstance(cause, HTTPError):
+            return label, _with_http_status('robots check failed: HTTP error', cause)
+        if exc.args == ('robots check failed: fetch failed',):
+            if getattr(cause, '_presswatch_progress_output_failed', False) is True:
+                return label, 'progress output failed'
+            if isinstance(cause, (URLError, OSError)):
+                return label, 'robots check failed: fetch failed'
+        if exc.args in (
+            ('robots check failed: invalid response',),
+            ('robots check failed: unexpected response',),
+            ('robots check failed: incomplete body',),
+            ('robots check failed: body too large',),
+        ):
+            return label, 'robots check failed: invalid response'
+    if isinstance(exc, HTTPError):
+        if isinstance(cause, _InvalidUrlError) and cause.reason in _URL_REASONS:
+            return label, f'{UNSAFE_REDIRECT_REASON} validation={cause.reason}'
+        return label, _with_http_status(reason, exc)
+    if isinstance(exc, CrawlStateError):
+        for fixed_reason in _CRAWL_REASONS:
+            if exc.args == (fixed_reason,):
+                return label, fixed_reason
+    if (
+        isinstance(exc, (
+            CrawlStateError, InvalidFetchUrlError,
+            InvalidArchiveMonthUrlError, InvalidPressReleaseUrlError,
+        ))
+        and isinstance(cause, _InvalidUrlError)
+        and cause.reason in _URL_REASONS
+    ):
+        return label, f'{reason} validation={cause.reason}'
+    return label, reason
+
+
+def _with_http_status(reason: str, exc: HTTPError) -> str:
+    """HTTPの数値ステータスだけを診断へ追加
+
+    Args:
+        reason: CLIが選んだエラーの理由
+        exc: ステータスを持つHTTP例外
+
+    Returns:
+        HTTPステータスが有効ならその値を添えた理由、範囲外なら理由のみ
+    """
+    code = exc.code
+    if type(code) is int and 100 <= code <= 599:
+        return f'{reason} status={code}'
+    return reason
 
 
 class DiscardStream:

@@ -187,7 +187,7 @@ class CrawlState:
         for page in manifest_value['pages']:
             failure = page['failure']
             if failure is not None:
-                # ページ検証の途中で別ページが再保存される場合も旧自由文を残さない。
+                # ページの検証中にも再保存されるため、先に旧形式の失敗メッセージを置き換える。
                 if (failure['exception'], failure['reason']) not in FIXED_FAILURE_DIAGNOSTICS:
                     failure['exception'], failure['reason'] = LEGACY_FAILURE_DIAGNOSTIC
         state = cls(
@@ -460,7 +460,7 @@ class CrawlState:
             page_path = self.root / page['file']
             if page_path.is_symlink():
                 raise CrawlStateError(
-                    f'saved crawl page must not be a symlink: {page["id"]}'
+                    'saved crawl page must not be a symlink'
                 )
             if page['status'] in reusable_statuses:
                 try:
@@ -474,15 +474,14 @@ class CrawlState:
                     )
                     if not self._refetch_invalid_pages:
                         raise CrawlStateError(
-                            f'crawl page cannot be reused: {page["id"]}'
+                            'crawl page cannot be reused. Use --refetch-invalid-pages'
                         ) from exc
             elif (
                 page['status'] in refetch_required_statuses
                 and not self._refetch_invalid_pages
             ):
                 raise CrawlStateError(
-                    'crawl page requires --refetch-invalid-pages: '
-                    f'{page["id"]}'
+                    'crawl page requires --refetch-invalid-pages'
                 )
 
     def _page_for_url(self, url: str) -> dict[str, Any]:
@@ -501,7 +500,7 @@ class CrawlState:
         for page in self._manifest['pages']:
             if page['url'] == url:
                 return page
-        raise CrawlStateError(f'page URL is not registered in manifest: {url}')
+        raise CrawlStateError('page URL is not registered in manifest')
 
     def _set_page_status(self, url: str, status_value: str) -> None:
         """ページ状態を更新してmanifestへ保存

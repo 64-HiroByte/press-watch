@@ -85,7 +85,7 @@ class FetchAndSaveScraperTest(unittest.TestCase):
             stderr.getvalue(),
         )
         self.assertIn(
-            "reason=invalid press release URL",
+            "reason=invalid press release URL validation=non_ascii_character",
             stderr.getvalue(),
         )
         self.assertNotIn("URL形式が不正な発表", stderr.getvalue())

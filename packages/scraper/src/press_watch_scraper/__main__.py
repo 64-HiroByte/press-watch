@@ -7,9 +7,13 @@ import sys
 from time import monotonic, sleep
 
 from ._cli_diagnostics import (
-    DiagnosticParser, DiscardStream, diagnostic_stream, write_diagnostic, write_text,
+    DiagnosticParser,
+    DiscardStream,
+    describe_failure,
+    diagnostic_stream,
+    write_diagnostic,
+    write_text,
 )
-from ._failure_diagnostics import classify_failure
 from .crawl_state import CrawlState, cleanup_crawl_state
 from .env_press import (
     CHARSET,
@@ -420,9 +424,7 @@ def _validate_output_path(path: Path) -> None:
     """
 
     if not path.parent.exists():
-        raise FileNotFoundError(
-            f'{OUTPUT_PARENT_NOT_FOUND_REASON}: {path.parent}'
-        )
+        raise FileNotFoundError(OUTPUT_PARENT_NOT_FOUND_REASON)
 
 
 def _is_path_within(path: Path, directory: Path) -> bool:
@@ -464,14 +466,14 @@ def _read_known_release_urls(path: Path) -> tuple[str, ...]:
 
 
 def _print_progress(enabled: bool, message: str, diagnostics) -> None:
-    """CLIの進捗メッセージをstderrへ出力
+    """指定された出力先に進捗メッセージを書き込む
 
-    取得中に出力が失敗した場合は、巡回状態の更新に使えるよう例外を伝える。
+    取得中の出力失敗には識別情報を付け、巡回状態の記録に使う例外型を保つ。
 
     Args:
         enabled: 進捗を出力するかどうか
-        message: stderrへ出す進捗メッセージ
-        diagnostics: 固定診断先
+        message: 進捗メッセージ
+        diagnostics: 単独実行時は標準エラー出力、取得・保存CLIからの起動時は専用パイプ
 
     Raises:
         OSError: 書込みまたはflushが失敗した場合
@@ -480,7 +482,11 @@ def _print_progress(enabled: bool, message: str, diagnostics) -> None:
     """
 
     if enabled:
-        write_text(diagnostics, f'{message}\n')
+        try:
+            write_text(diagnostics, f'{message}\n')
+        except (AttributeError, OSError, ValueError) as exc:
+            exc._presswatch_progress_output_failed = True
+            raise
 
 
 def _write_stdout_json(json_text: str) -> None:
@@ -499,9 +505,9 @@ def _print_runtime_error(target: str, exc: Exception, diagnostics) -> None:
     Args:
         target: 失敗した操作を表す固定名
         exc: 分類する例外
-        diagnostics: 固定診断先
+        diagnostics: 診断メッセージの出力先
     """
-    label, reason = classify_failure(exc)
+    label, reason = describe_failure(exc)
     write_diagnostic(diagnostics, f'error: target={target} exception={label} reason={reason}\n')
 
 

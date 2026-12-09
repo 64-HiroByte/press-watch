@@ -183,6 +183,59 @@ class ScraperCrawlStateCliTest(unittest.TestCase):
         self.assertEqual(manifest['status'], 'complete')
         self.assertEqual(len(manifest['pages']), 2)
 
+    def test_state_url_validation_reports_fixed_reason_on_create_and_resume(self) -> None:
+        """巡回準備で拒否したURLの理由を表示し、入力値を隠すこと"""
+        dummy_url = 'https://dummy-user:dummy-private@example.invalid/press/'
+        with tempfile.TemporaryDirectory() as directory, patch.object(
+            cli, FETCH_PRESS_PAGE_HTML_ATTR, return_value='<html></html>',
+        ) as fetch:
+            args = (*_all_archive_months_args(), *_crawl_state_dir_args(Path(directory) / 'state'))
+            new_state = _run_cli_raw(*args, *_url_args(dummy_url))
+            self.assertEqual(_run_cli(*args, *_url_args())['exit_code'], 0)
+            resume = _run_cli_raw(*args, *_url_args(dummy_url), *_resume_args())
+        for code, stdout, stderr in (new_state, resume):
+            self.assertEqual((code, stdout), (1, ''))
+            self.assertIn('validation=credentials_not_allowed', stderr)
+            self.assertNotIn('dummy-private', stderr)
+        self.assertEqual(fetch.call_count, 1)
+
+    def test_resume_reports_preflight_failure_before_fetching(self) -> None:
+        """再開条件の不一致と、再取得でも許可しないシンボリックリンクを識別すること"""
+        with tempfile.TemporaryDirectory() as directory, patch.object(
+            cli, FETCH_PRESS_PAGE_HTML_ATTR, return_value='<html></html>',
+        ) as fetch:
+            root = Path(directory) / 'state'
+            args = (*_archive_month_limit_args(1), *_crawl_state_dir_args(root))
+            self.assertEqual(_run_cli(*args, *_url_args())['exit_code'], 0)
+            fetch.reset_mock()
+            manifest_path = root / 'manifest.json'
+            original = manifest_path.read_text(encoding='utf-8')
+            for field, value, expected in (
+                ('version', json.loads(original)['version'] + 1, 'version is unsupported'),
+                ('start_url', 'https://example.invalid/dummy-private', 'start URL does not match'),
+                ('crawl_mode', 'all_archive_months', 'mode does not match'),
+                ('archive_month_limit', 2, 'month limit does not match'),
+            ):
+                with self.subTest(field=field):
+                    manifest = json.loads(original)
+                    manifest[field] = value
+                    manifest_path.write_text(json.dumps(manifest), encoding='utf-8')
+                    code, stdout, stderr = _run_cli_raw(*args, *_url_args(), *_resume_args())
+                    self.assertEqual((code, stdout), (1, ''))
+                    self.assertIn(expected, stderr)
+                    self.assertNotIn('dummy-private', stderr)
+            manifest_path.write_text(original, encoding='utf-8')
+            index = root / 'pages/index.html'
+            index.unlink()
+            index.symlink_to(Path(directory) / 'dummy-private.html')
+            code, stdout, stderr = _run_cli_raw(
+                *args, *_url_args(), *_resume_args(), *_refetch_invalid_pages_args(),
+            )
+            self.assertEqual((code, stdout), (1, ''))
+            self.assertIn('saved crawl page must not be a symlink', stderr)
+            self.assertNotIn('dummy-private', stderr)
+            fetch.assert_not_called()
+
     def test_main_resumes_after_archive_page_fetch_failure(self) -> None:
         """取得失敗後に保存済みHTMLを再利用して失敗ページだけ取得すること"""
 
@@ -614,7 +667,8 @@ class ScraperCrawlStateCliTest(unittest.TestCase):
         self.assertEqual(initial_payload['exit_code'], 0)
         self.assertEqual(rejected_exit_code, 1)
         self.assertEqual(rejected_stdout, '')
-        self.assertIn('crawl state operation failed', rejected_stderr)
+        self.assertIn('crawl page cannot be reused. Use --refetch-invalid-pages', rejected_stderr)
+        self.assertNotIn(str(invalid_page_path), rejected_stderr)
         rejected_fetch.assert_not_called()
         self.assertEqual(resumed_exit_code, 0, resumed_stderr)
         self.assertNotEqual(resumed_stdout, '')
@@ -716,7 +770,7 @@ class ScraperCrawlStateCliTest(unittest.TestCase):
         self.assertEqual(exit_code, 1)
         self.assertEqual(stdout, '')
         self.assertIn(
-            'crawl state operation failed',
+            'archive page plan does not match crawl state manifest',
             stderr,
         )
         self.assertEqual(refetched_urls, [EXAMPLE_INDEX_URL])
@@ -781,7 +835,7 @@ class ScraperCrawlStateCliTest(unittest.TestCase):
         self.assertEqual(exit_code, 1)
         self.assertEqual(stdout, '')
         self.assertIn(
-            'crawl state operation failed',
+            'archive page plan does not match crawl state manifest',
             stderr,
         )
         self.assertEqual(refetched_urls, [EXAMPLE_INDEX_URL])

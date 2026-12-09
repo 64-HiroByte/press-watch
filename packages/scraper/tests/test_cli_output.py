@@ -11,10 +11,12 @@ import sys
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
-from urllib.error import URLError
+from urllib.error import HTTPError, URLError
+from urllib.request import Request
 
 from press_watch_scraper import __main__ as cli
 from press_watch_scraper import _cli_diagnostics as diagnostics
+from press_watch_scraper.env_press import _SameOriginRedirectHandler
 
 from cli_test_support import (
     EXAMPLE_INDEX_URL,
@@ -196,6 +198,31 @@ class ScraperOutputCliTest(unittest.TestCase):
         self.assertIn('reason=network request failed', stderr)
         self.assertNotIn(FETCH_ERROR_REASON, stderr)
         self.assertNotIn('Traceback', stderr)
+
+    def test_http_failure_displays_only_valid_status_and_local_redirect_reason(self) -> None:
+        """応答文を転載せず、PressWatchが拒否したリダイレクトを区別すること"""
+        with self.assertRaises(HTTPError) as redirect:
+            _SameOriginRedirectHandler().redirect_request(
+                Request(EXAMPLE_INDEX_URL), None, 302, 'Redirect', {},
+                'https://other.invalid/dummy-private',
+            )
+        for error, expected in (
+            (HTTPError(EXAMPLE_INDEX_URL, 503, FETCH_ERROR_REASON, {}, None), 'status=503'),
+            (HTTPError(EXAMPLE_INDEX_URL, 99, FETCH_ERROR_REASON, {}, None), 'HTTP request failed'),
+            (HTTPError(EXAMPLE_INDEX_URL, 302, redirect.exception.msg, {}, None), 'status=302'),
+            (redirect.exception, 'redirect target rejected validation=cross_origin'),
+        ):
+            with self.subTest(expected=expected), patch.object(
+                cli, FETCH_PRESS_PAGE_HTML_ATTR, side_effect=error,
+            ), error:
+                code, stdout, stderr = _run_cli_raw(*_url_args())
+                self.assertEqual((code, stdout), (1, ''))
+                self.assertIn(expected, stderr)
+                self.assertEqual('validation=' in stderr, error is redirect.exception)
+                self.assertEqual('status=' in stderr, expected.startswith('status='))
+                self.assertNotIn(FETCH_ERROR_REASON, stderr)
+                self.assertNotIn('dummy-private', stderr)
+                self.assertNotIn(EXAMPLE_INDEX_URL, stderr)
 
     def test_transport_os_errors_use_a_generic_io_reason(self) -> None:
         """通信中のOS例外を入出力失敗に分類し、元の例外詳細を表示しないこと"""
@@ -499,7 +526,7 @@ class CliProcessOutputTest(unittest.TestCase):
         self.assertNotIn('dummy-private-input', stderr.getvalue())
 
 
-    @unittest.skipUnless(sys.platform == 'linux', '実デバイスへの出力はLinuxで検証')
+    @unittest.skipUnless(sys.platform == 'linux', '/dev/stderrへの出力はLinuxで検証')
     def test_stdout_suppressed_result_can_use_dev_stderr(self) -> None:
         """stdoutを抑止してもstderrデバイスへ結果JSONを保存できること"""
         package = Path(cli.__file__).resolve().parents[2]
@@ -549,6 +576,8 @@ class CliProcessOutputTest(unittest.TestCase):
                     self.assertEqual((code, stdout), (1, ''))
                     self.assertNotIn('dummy-private', stderr)
                     self.assertIn(f'target={option} ', stderr)
+                    if option == '--url':
+                        self.assertIn('validation=credentials_not_allowed', stderr)
                     self.assertFalse(output.exists())
 
     def test_read_only_stdout_reports_result_output_failure(self) -> None:

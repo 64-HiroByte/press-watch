@@ -398,9 +398,7 @@ class EnvPressFetchTest(unittest.TestCase):
                         fetch_press_page_html(url)
 
                 message = str(raised.exception)
-                self.assertIn(f'validation={reason}', message)
-                self.assertIn('url=', message)
-                self.assertNotIn('user:password', message)
+                self.assertEqual(message, f'invalid fetch URL: validation={reason}')
                 mock_open_url.assert_not_called()
 
     def test_redirect_handler_allows_same_origin_redirect(self) -> None:
