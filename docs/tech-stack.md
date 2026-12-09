@@ -56,32 +56,30 @@
 ### Node.js
 
 - Node.js 24系 LTS を採用する
+- 現行の固定版は24.22.3とし、ルートVolta・Webの継承設定・Web Dockerfile・Web CIで揃える
+
+[24.22.3](https://nodejs.org/en/blog/release/v24.22.3)で2026年11月11日公開のセキュリティ修正を取り込む。
+ローカルでは、Voltaのプロジェクト指定で実行版を揃える。
+根拠とローカル・Docker・実CIの実行結果は[Node.js更新の検証記録](testing.md#phase-7のnodejsセキュリティ更新)を参照する。
 
 ### Next.js
 
 - Next.js 16系の最新を採用する
 - セキュリティ修正を含む更新は適宜取り込む
 
+Next.jsの指定は`^16.4.5`で、lockfileは本体・`@next/env`・各環境向けSWCを[セキュリティ修正版16.4.5](https://github.com/vercel/next.js/releases/tag/v16.4.5)に揃える。
+React / React DOMの解決版は19.3.1である。
+セキュリティ更新時は、Next.js同梱のRSCとReactの直接依存を分けて修正の適用状況を確認する。
+
 ### 2026年10月のセキュリティ更新
 
-現行の指定はNext.js `^16.4.1`、React / React DOMは両方`^19.3.1`とし、lockfileも16.4.1・19.3.1へ揃える。
-[10月14日の公式告知](https://nextjs.org/blog/nextjs-security-update-october-14-2026)と[16.4.1リリース](https://github.com/vercel/next.js/releases/tag/v16.4.1)に従い、Critical 2件・High 1件の修正版を取り込む。
-10月16日の再確認では16.4.2も公開されていたが、告知された変更はTurbopack等の不具合修正で、公開後24時間を経過していなかったため、今回の緊急対応では承認済みの16.4.1を先行する。
-
-現行の製品ソースには`use cache`・`cacheComponents`の有効化・Server Actions・`next/image`は見つかっていない。
-Next.jsが解決するsharpは公式回避条件を満たす0.35.5を維持するが、機能の未使用だけで更新不要とは扱わない。
-Cache Components等の新機能や、一覧の取得・キャッシュ・URL・履歴の仕様は変更しない。
-
-Next.jsに伴う`@next/env`・各OS向けSWCを16.4.1へ更新し、Node.js 24.21.0・pnpm 12.8.1・TypeScript 7.0.2・型定義・UI依存を維持する。
-PostCSSの上書き、限定した`allowBuilds`、`agentRules: false`と待機・依存検証の設定も維持する。
-Next.js内のRSC実装は同梱物であり、内部のpeer表示にはcanary版が残るため、通常のReact 19.3.1の指定だけで修正を判定しない。
-公式の修正版Next.js 16.4.1の配布物と、実際に取り込む同梱実装を対応付ける。
-更新前後の検証と残る範囲は[セキュリティ更新の検証記録](local-development.md#nextjsのセキュリティ更新)を参照する。
+当時の採用理由と検証記録は[PR #119の変更差分](https://github.com/64-HiroByte/press-watch/pull/119/files)を参照する。
 
 ### Phase 6開始時のフロントエンド更新候補
 
 2026年9月30日の候補を基に、10月2日に公開状況・互換性・セキュリティ情報を再確認した。
-以下は初回の依存更新と後続のTypeScript更新時の記録であり、Next.js・Reactの現行版は上のセキュリティ更新を参照する。
+以下は初回の依存更新と後続のTypeScript更新時の記録である。
+Next.js・Reactの現行版は[Next.jsの方針](#nextjs)を参照する。
 実際の指定・解決バージョンは各マニフェストと`pnpm-lock.yaml`を正本とする。
 
 | 対象 | プロジェクト指定 | lockfileの解決版・方針 |
@@ -103,15 +101,16 @@ Next.js・React・型定義・PostCSSの更新では、2026年10月2日に、秘
 Node.js 24.21.0・pnpm 12.8.1で型生成・型チェック・ビルドが成功し、ローカル・Web単体Dockerの1280×720の表示で文言・レイアウト・タイトル・日本語設定が一致した。
 更新後のfrozen再インストールでlockfileが変わらず、macOS arm64・Linux arm64で解決版・peer条件とsharpのネイティブ読み込み・PNG生成も確認した。
 
-Node.jsはルートのVolta設定とWebの`volta.extends`、Web Dockerfileで24.21.0に揃える。
+Phase 6更新時は、Node.jsをルートのVolta設定とWebの`volta.extends`、Web Dockerfileで24.21.0に揃えた。
+現行のNode.js版は[Node.jsの方針](#nodejs)を参照する。
 pnpmの指定版はルートの`packageManager`を正本とし、ローカルでは同じ版のグローバルpnpmを、Dockerでは既存のCorepack経路を使用する。
 PostCSSの上書き設定は`pnpm-workspace.yaml`に置く。
-Next.js 16.4.1が指定するPostCSS 8.5.23へ、追加修正を含む8.5.28を上書きする。
+Next.jsが指定するPostCSSには、追加修正を含む8.5.28を適用する。
 旧解決版8.5.14が対象となる[ソースマップ読み込みのHigh](https://github.com/postcss/postcss/security/advisories/GHSA-r28c-9q8g-f849)と[不完全な修正のMedium](https://github.com/postcss/postcss/security/advisories/GHSA-fxqj-rqcc-2cmp)は、それぞれ8.5.18・8.5.23で修正されている。
 
 [Next.js 16.3.8](https://github.com/vercel/next.js/releases/tag/v16.3.8)は9月30日に公開され、High 1件・Medium 5件・Low 1件の修正を含む。
 10月2日の調査時点では、[公式予告](https://nextjs.org/blog/upcoming-nextjs-security-release-september-2026)にある別のCritical・High各1件は後続修正待ちであり、すべて修正済みとは扱わない。
-この修正待ちは当時の記録であり、今回取り込む修正版は上のセキュリティ更新を参照する。
+後続の対応は[10月のセキュリティ更新](#2026年10月のセキュリティ更新)を参照する。
 現在の案内画面で、告知された全機能の脆弱性が悪用可能だと確認したわけではない。
 sharpは、同梱librsvgの[セキュリティ修正](https://github.com/lovell/sharp/security/advisories/GHSA-wq5f-xc86-pv6w)を含む0.35.5へ解決する。
 [sharp 0.35.0](https://github.com/lovell/sharp/releases/tag/v0.35.0)でinstallスクリプトは廃止されているが、`allowBuilds`は採用版の`"sharp@0.35.5": false`へ揃え、ビルド処理の一括許可は行わない。
@@ -123,7 +122,7 @@ sharpの配布構成に合わせてFreeBSD・WebContainers向けWasm経路と、
 この小タスクではpnpm本体の管理情報とTypeScript 5.9.3の解決版を維持した。
 
 Next.jsの設定では[公式の停止手順](https://nextjs.org/docs/app/guides/ai-agents#opting-out)に従い、`agentRules: false`で指示ファイルの自動生成・更新を止める。
-型生成・型チェック・ビルド・更新前後の表示比較は[開発手順](local-development.md#webの型チェックとビルド)に従う。
+型生成・型チェック・ビルド・更新前後の表示比較は[開発手順](testing.md#webの型チェックとビルド)に従う。
 
 更新は「Node.js・pnpmと実行環境」「Next.js・React・型定義・PostCSS」「TypeScript」に分け、各段階で再インストール・型チェック・ビルド・既存画面の表示を確認する。
 [pnpm 11](https://pnpm.io/blog/releases/11.0)・[pnpm 12](https://github.com/pnpm/pnpm/releases/tag/v12.0.0)の変更点に従い、設定の配置、Docker・開発手順とのバージョン統一、PostCSSの上書き設定を確認する。
@@ -138,7 +137,7 @@ Next.js 16.3.8は既定でCLIによる型チェックを使用するため、`ne
 ローカルのmacOS arm64とWeb単体DockerのLinux arm64で、更新前後の型生成・型チェック・ビルド・表示と、更新後のfrozen再インストールを確認した。
 更新後のCLIとNext.jsビルドがそれぞれのプラットフォーム用7.0.2のバイナリーを起動し、意図的な型エラーはローカルの型チェック・ビルドの両方で拒否された。
 Cursorでは公式TypeScript 7拡張とワークスペース内の7.0.2を使用し、TypeScript・TSXの補完・エラー診断・定義への移動を確認した。
-設定と確認手順は[開発手順](local-development.md#cursorでのtypescript-7の型支援)に記録する。
+設定と確認手順は[開発手順](testing.md#cursorでのtypescript-7の型支援)に記録する。
 7系では従来のJavaScriptコンパイラーAPI・言語サービスプラグインを使用できず、Next.js固有のエディタープラグインの診断・補完と、ビルド時の独自の診断表示は利用できない。
 基本の型支援とCLIの型チェックを採用し、この制限を許容する。
 型チェックやビルド全体の速度比較は未測定であり、高速化の倍率は完了判断に含めない。
@@ -153,15 +152,7 @@ pnpmはグローバルに導入した12.8.1を使用し、版指定の正本は�
 pnpmの版を自動切り替えする構成ではないため、指定版の変更時はグローバル版も同期し、不一致は`pmOnFail: error`で検出する。
 `verifyDepsBeforeRun: error`と既存のビルド許可設定も維持する。
 
-2026年10月3日に、PCの既定Node.jsを24.21.0、Homebrew版と`PNPM_HOME`側のpnpmを12.8.1へ更新した。
-npmの既定版11.6.3は維持した。
-当初試行したプロジェクト専用のmise設定・Corepackのshimとキャッシュ・セットアップ補助は、グローバル更新で目的を満たせたため撤去した。
-既存のCursor設定とシェル起動ファイルの変更は不要だった。
-既存miseは脆弱性修正済みの2026.10.0を維持し、uv等の既存用途で利用する。
 準備・通常操作・版の確認は[開発手順](local-development.md#web用のnodejsとpnpm)を参照する。
-
-Dockerの版指定と実行経路は変更していない。
-Linux arm64での型チェック・ビルド・表示は前タスクの検証を参照し、この整理ではDockerを再実行していない。
 
 ### Python
 
@@ -294,7 +285,7 @@ URL・下書きの復元、ローディング、片側失敗、再試行、空�
   診断表示、保存時の整形、任意のlint自動修正を区別して設定・確認し、他言語の既存設定を維持する。
   Oxcを既定のフォーマッターに指定する場合はJavaScript・JSX・TypeScript・TSXの言語別設定とし、全言語へ一括適用しない。
   Markdownの保存時整形と末尾空白の削除を無効にし、Oxfmt導入後も末尾2スペースによる強制改行が残ることを確認する。
-  [Oxlint](https://oxc.rs/docs/guide/usage/linter/editors)・[Oxfmt](https://oxc.rs/docs/guide/usage/formatter/editors)の公式手順を基に連携を確認し、導入後の設定・実行手順を[ローカル開発手順](local-development.md)へ記録する。
+  [Oxlint](https://oxc.rs/docs/guide/usage/linter/editors)・[Oxfmt](https://oxc.rs/docs/guide/usage/formatter/editors)の公式手順を基に連携を確認し、導入後の設定・実行手順を[テストと検証](testing.md#webのlintformatとcursor連携)に記録する。
 - Oxlint 1.87.0・Oxfmt 0.72.0をルートの開発依存とし、共有設定を一つずつ置く。
   保存時のlint自動修正は無効とし、formatはimport・package.jsonキー・Tailwindクラスの並べ替えを行わない。
 - 画面テストはPlaywright 1.63.0のChromiumをWebの開発依存へ置く。
@@ -311,7 +302,7 @@ URL・下書きの復元、ローディング、片側失敗、再試行、空�
 検索・カテゴリ操作・URL状態・取得方針はPhase 6-4で設計し、上記の設計と[公開APIの契約](requirements.md#26-api)に沿ってPhase 6-7〜6-10で実装した。
 Phase 6-11では実APIの連続操作と応答制御の自動確認を実施した。
 本人確認で受けたUI調整と記事リンクの別画面化を反映し、条件保持を含む最終再確認を問題なしで終えた。
-検証結果と残る範囲は[結合確認の記録](local-development.md#phase-6-11の結合確認と文書点検)を参照する。
+検証結果と残る範囲は[結合確認の記録](testing.md#phase-6-11の結合確認と文書点検)を参照する。
 
 ---
 
@@ -325,7 +316,7 @@ Phase 6-11では実APIの連続操作と応答制御の自動確認を実施し�
 - PostgreSQL ドライバには psycopg を採用する
 - FastAPI から `DATABASE_URL` を使って PostgreSQL へ接続する既存の構成を維持する
 - Supabase への接続には、継続稼働する FastAPI と Alembic migration に適した Direct connection を使用する
-- Supabase の接続確認では `sslmode=require` を指定し、実際の接続が SSL を使用していることを確認する
+- Supabaseへの接続では`sslmode=verify-full`と明示したCAを使い、証明書とホスト名を検証する
 - Phase 5 の最初の読み取り API では Supabase SDK、Data API、Auth を利用しない
 - Phase 3 初期では、報道発表の原本に近いデータを `press_releases` に保存することを優先する
 - `press_releases.source_url` には、環境省の報道発表詳細ページURLを保存し、一意制約で重複登録を防ぐ
@@ -361,16 +352,22 @@ Phase 6-11では実APIの連続操作と応答制御の自動確認を実施し�
 
 ### DB実装状態と未対応範囲
 
-- Supabase プロジェクトを作成し、Direct connection で同期版 SQLAlchemy + psycopg から PostgreSQL 17.6 へ接続できることを確認済みである
-- Supabase へ既存 Alembic migration を head `9f2c7a4e1d63` まで適用し、`press_releases`、`uq_press_releases_source_url`、`ix_press_releases_published_at` が存在することを確認済みである
-- ローカルの Docker Compose は PostgreSQL 17 へ変更済みであり、新しい空 DB への既存 Alembic migration 適用と、コンテナ再作成後も migration 適用状態が保持されることを確認済みである
-- 固定カテゴリ3テーブルを追加するmigration `a51eab6808f3`はリポジトリへ追加済みであり、テスト専用PostgreSQL 17で適用、旧headへのdowngrade、再upgradeを確認済みである
-  この合成データ検証とは別に、永続開発DBで実データ34,421件への適用・原本保持・DB再起動後の保持を確認済みである
-  利用者の画面確認を含むローカル検証は完了し、Supabaseへの適用は未実施である
-  [開発手順](local-development.md#永続開発dbで実データを確認する)に環境別の状態を記載する
-- Data API は利用せず、Supabase の `anon`・`authenticated` ロールが `public.press_releases` の `SELECT` 権限を持たないことを2026年8月20日に確認済みである
-- `postgres` のデフォルト権限に両ロール向けの `SELECT` が設定され、既存の `public.press_releases` に対する権限の付与元も `postgres` であることを確認したうえで、両方の `SELECT` 権限を取り消して再確認した
-- この結果は現時点の確認であり、Data API や Supabase Auth の採用時、権限や migration の変更時、Supabase プロジェクトや DB の再作成時、本番公開前には再確認する
+- Supabase PostgreSQLへはDirect connectionで同期版SQLAlchemy + psycopgから接続する
+- ローカルのDocker ComposeにはPostgreSQL 17を使い、スキーマはAlembic migrationで管理する
+- 固定カテゴリ3テーブルはmigration `a51eab6808f3`で追加し、カテゴリ・キーワード定義は専用seed CLIで登録する
+  migration・seedを適用したことと、保存済み実データを投入・再分類したことは区別する
+  保存済み実データのSupabaseへの投入・再分類と限定配置での動作確認は完了し、[適用・確認状況](supabase-data-import.md#限定配置の適用と確認状況)に確認範囲を記録している
+  取得ジョブはRailwayの`fetch-job`に配置し、APIと分けた保存用ロールで差分取得を定期実行する
+  同じDBへ接続する監督CLI同士を排他する
+  取得・保存CLIの直接起動、seed、再分類は排他の対象外なので、同じDBへの書込み作業が重ならないように調整する
+  取得ジョブは失敗時に自動再試行しない
+  実行時刻や保存結果の確認は[定期取得ジョブの運用](scheduled-fetch.md)を参照する
+- 実環境の適用revision・記事件数・カテゴリ定義・権限は、変更前に読み取りで確認する
+  限定配置の接続・権限と検証手順は[デプロイ構成と運用計画](deployment.md#限定配置のdb接続)、実データの検証手順は[開発手順](data-operations.md#supabaseへ進む条件)を参照する
+- Data APIは利用せず、`anon`・`authenticated`が`public.press_releases`のSELECT権限を持たない状態を配置条件とする
+  既存テーブル・列の実効権限に加え、新規テーブルへ適用されるデフォルト権限も確認する
+  Data APIやSupabase Authの採用時、権限やmigrationの変更時、SupabaseプロジェクトやDBの再作成時、公開前には再確認する
+  Data API無効時のPostgRESTログ連発は、既存の保護を維持する[確認・回避策・解除手順](deployment.md#data-api無効時のpostgrestログ抑制)に従って扱う
 - SQLAlchemy は同期版から始める
 - Phase 3 初期では保存処理、重複防止、マイグレーションの見通しを優先し、async SQLAlchemy は高並行アクセスや非同期I/Oの必要性が明確になった段階で再検討する
 - DB接続設定は `apps/api/src/press_watch_api/config.py` で `DATABASE_URL` を環境変数から読み込む
@@ -379,7 +376,6 @@ Phase 6-11では実APIの連続操作と応答制御の自動確認を実施し�
 - ローカルPCから直接接続する場合は `127.0.0.1:5432` を使い、Compose の `db` サービスはこのポートをローカルPCに限定して公開する
 - 通常の保存処理では、`source_url` が既存なら重複登録せずスキップする
 - `source_url` の競合以外の制約違反は失敗として扱い、呼び出し元でトランザクション全体のrollbackを試みる
-- 取得・保存、seed、再分類などの同時実行を制御する排他ロックや自動再試行は実装していない
 - 通常の差分取得では `source_url` の一致だけを確認し、保存済みレコードの内容は更新しない
 - 既存データの修正検知は、通常の差分取得とは分け、メンテナンス用フルスキャンとして MVP後に再検討する
 - 週次フルスキャンや再照合モード、`last_seen_at`、`content_hash`、変更履歴の保存は、実運用で過去データ修正の検知が必要になった時点で検討する
@@ -401,7 +397,7 @@ Phase 6-11では実APIの連続操作と応答制御の自動確認を実施し�
 - scraper 取得結果から API 側 DTO へ変換し、repository / service 経由で保存する処理は Phase 3 で用意済み
 - Phase 4 では、scraper CLI からDB保存までをつなぐ手動取得・保存コマンド、初回全件取得、通常の差分取得を実装済み
 - メンテナンス用フルスキャンは MVP後の改善候補とする
-- 定期実行と、運用者が失敗を確認するためのジョブ結果、ログ、またはサービス標準の失敗通知は Phase 7 で扱う
+- Phase 7では差分取得の定期実行を設定し、運用者が実行結果と失敗を確認できるようにした
 - 実行履歴の検索、長期保存、再試行管理などの本格的な運用機能はMVP後に検討する
 
 ### マイグレーション方針
@@ -491,10 +487,19 @@ press-watch/
 
 ## 9. 今後の見直し対象
 
+### Phase 7のデプロイ・運用構成
+
+Web・API・取得ジョブをRailwayに配置し、DBにはSupabase PostgreSQLを使う。
+APIは内部用で、Webから呼び出す。
+差分取得はRailway Cronで1日2回実行する。
+将来はSupabase Authとユーザー別ブックマークを検討するが、今回のMVP実装には含めない。
+
+限定配置の構成・閲覧制限・DB接続・費用確認と、配置・検証・停止の手順は[デプロイ構成と運用計画](deployment.md)を正本とする。
+
+### 引き続き見直す項目
+
 以下は、今後のタスクで決定する項目、または必要に応じて見直す項目である。
 
-- 定期実行方式（Cron を含む）
-- デプロイ先
 - 公開APIのリクエスト数を制限する方式
 - CI/CD 構成
 - 本番向け Docker 最適化
@@ -510,3 +515,5 @@ press-watch/
 - 要件定義、設計判断、レビュー、修正指示は開発者本人が担う
 - 一度に大きく実装せず、小さな単位で差分確認しながら進める
 - まずは PressWatch の MVP 完成を優先する
+
+本番用Dockerは[構成・検証手順](production-docker.md)を参照する。

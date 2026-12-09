@@ -92,9 +92,8 @@ class RequestRateLimiterTest(unittest.TestCase):
                     _RequestRateLimiter(interval_seconds=interval_seconds)
 
     def test_reports_wait_and_request_start_with_elapsed_time(self) -> None:
-        """待機と要求開始を対象・番号・経過時間付きで通知すること"""
+        """対象URLを含めず、要求番号・待機時間・経過時間を通知すること"""
 
-        second_url = 'https://example.com/press/202605.html'
         fake_clock = _FakeClock()
         progress_messages: list[str] = []
         limiter = _RequestRateLimiter(
@@ -104,16 +103,16 @@ class RequestRateLimiterTest(unittest.TestCase):
             progress=progress_messages.append,
         )
 
-        limiter.wait(FETCH_URL)
+        limiter.wait()
         fake_clock.advance(1.0)
-        limiter.wait(second_url)
+        limiter.wait()
 
         self.assertEqual(
             progress_messages,
             [
-                f'request 1 started at +0.000s: {FETCH_URL}',
-                f'waiting 2s before request 2: {second_url}',
-                f'request 2 started at +3.000s: {second_url}',
+                'request 1 started at +0.000s',
+                'waiting 2s before request 2',
+                'request 2 started at +3.000s',
             ],
         )
 
@@ -135,10 +134,10 @@ class RequestRateLimiterTest(unittest.TestCase):
             progress=slow_first_progress,
         )
 
-        limiter.wait(FETCH_URL)
+        limiter.wait()
         first_request_returned_at = fake_clock.current
         fake_clock.advance(1.0)
-        limiter.wait(FETCH_URL)
+        limiter.wait()
 
         self.assertEqual(fake_clock.slept_seconds, [2.0])
         self.assertEqual(
@@ -196,7 +195,7 @@ class RateLimitedTransportTest(unittest.TestCase):
             https_handler,
             'do_open',
             side_effect=(redirect_response, success_response),
-        ):
+        ) as open_request:
             opener = build_opener(
                 _SameOriginRedirectHandler(),
                 https_handler,
@@ -204,9 +203,10 @@ class RateLimitedTransportTest(unittest.TestCase):
             response = opener.open(FETCH_URL)
 
         self.assertIs(response, success_response)
+        self.assertEqual(rate_limiter.wait.call_args_list, [call(), call()])
         self.assertEqual(
-            rate_limiter.wait.call_args_list,
-            [call(FETCH_URL), call(redirected_url)],
+            [opened.args[1].full_url for opened in open_request.call_args_list],
+            [FETCH_URL, redirected_url],
         )
 
     def test_open_uses_same_limiter_for_http_and_https_handlers(self) -> None:
@@ -398,9 +398,7 @@ class EnvPressFetchTest(unittest.TestCase):
                         fetch_press_page_html(url)
 
                 message = str(raised.exception)
-                self.assertIn(f'validation={reason}', message)
-                self.assertIn('url=', message)
-                self.assertNotIn('user:password', message)
+                self.assertEqual(message, f'invalid fetch URL: validation={reason}')
                 mock_open_url.assert_not_called()
 
     def test_redirect_handler_allows_same_origin_redirect(self) -> None:
