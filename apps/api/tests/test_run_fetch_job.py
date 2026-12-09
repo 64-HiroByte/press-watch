@@ -120,6 +120,35 @@ class JobFailureReportingTest(unittest.TestCase):
             self.assertEqual(supervise.call_args.kwargs.get('diagnostic_fd'), diagnostics.fileno())
 
 
+    def test_lock_exit_preserves_pending_result(self) -> None:
+        """ロック保持プロセスの終了時は、最後の通知や切断に応じた理由を報告し、取得を開始しないこと"""
+        cases = (
+            (0, [BlockingIOError, b'conflict'], 3, 'lock_conflict'),
+            (1, [BlockingIOError, b'failed'], 1, 'lock_failed'),
+            (1, [BlockingIOError, b'locked', b'alive', b'failed'], 1, 'lock_failed'),
+            (1, [BlockingIOError, b'locked', BlockingIOError], 1, 'lock_lost'),
+            (1, [BlockingIOError, BlockingIOError], 1, 'lock_lost'),
+            (1, [ConnectionResetError], 1, 'lock_lost'),
+            (1, [BlockingIOError, ConnectionResetError], 1, 'lock_lost'),
+        )
+        for status, receives, expected, reason in cases:
+            parent, child = MagicMock(), MagicMock()
+            child.fileno.return_value = 10
+            parent.recv.side_effect = receives
+            lock = MagicMock(returncode=status)
+            lock.poll.return_value = status
+            with (
+                self.subTest(receives=receives),
+                patch.object(job.socket, 'socketpair', return_value=(parent, child)),
+                patch.object(subprocess, 'Popen', return_value=lock) as spawn,
+                redirect_stderr(io.StringIO()) as stderr,
+            ):
+                code = job.supervise(['unused-fetch-command'], {})
+                self.assertEqual(code, expected)
+                self.assertIn(f'job reason={reason} exit_code={expected}', stderr.getvalue())
+                spawn.assert_called_once()
+
+
 class DiagnosticIdentityTest(unittest.TestCase):
     """接続診断で承認したDB・ロールとの一致を確認"""
 

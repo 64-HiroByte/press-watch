@@ -300,11 +300,25 @@ def supervise(
                 message = parent.recv(100)
             except BlockingIOError:
                 message = None
+            except ConnectionResetError:
+                reason = 'lock_lost'
+                break
+            lock_exited = lock_process.poll() is not None
+            if lock_exited:
+                # 終了直前の競合や失敗の通知を確認する。ロックを保持していないため取得は開始しない。
+                try:
+                    while message in (None, b'locked', b'alive'):
+                        message = parent.recv(100)
+                except (BlockingIOError, ConnectionResetError):
+                    message = None
             if message == b'conflict':
                 code, reason = 3, 'lock_conflict'
                 break
             if message == b'failed':
                 reason = 'lock_failed'
+                break
+            if lock_exited:
+                reason = 'lock_lost'
                 break
             if message in (b'locked', b'alive'):
                 last_response = now
@@ -321,9 +335,6 @@ def supervise(
                     stdin=subprocess.DEVNULL,
                     stderr=diagnostic_fd,
                 )
-            if lock_process.poll() is not None:
-                reason = 'lock_lost'
-                break
             if worker is not None and worker.poll() is not None:
                 code = 0 if worker.returncode == 0 else 1
                 reason = (
