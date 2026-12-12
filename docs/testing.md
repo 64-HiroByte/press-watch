@@ -123,7 +123,7 @@ workflow全体にパス条件を付けず、変更判定と空白検査を実行
 | `.dockerignore`・`infra/compose.production-test.yml` | 実行 |
 | Python専用変更、その他上記の実行対象を含まない変更、差分なし | 理由を表示して省略 |
 
-実行対象を一つでも含むと、Ubuntu 24.04、Node.js 24.22.3、pnpm 12.8.1でfrozen install、型生成、型チェック、lint、format確認、ビルド、Chromium画面テストを順に実行します。
+実行対象を一つでも含むと、Ubuntu 24.04、Node.js 24.24.0、pnpm 12.8.1でfrozen install、型生成、型チェック、lint、format確認、ビルド、Chromium画面テストを順に実行します。
 ChromiumのLinux依存はActions内で取得し、ブラウザーとテスト生成物はルートの`tmp/playwright/`へ保存します。
 画面テスト失敗時のtrace・スクリーンショットは`playwright-diagnostics` artifactで7日間保持する設定です。
 [PR #112の初回Web CI](https://github.com/64-HiroByte/press-watch/actions/runs/38200939844)で、失敗時の保存stepの成功と`playwright-diagnostics` artifactの生成を確認済みです。
@@ -630,7 +630,7 @@ API接続先のクエリ・fragment・userinfoとリダイレクトは許可し�
 起動環境も`env -i`等で必要なPATH・既存HOME・TMPDIR・localeとプロセス固有の設定だけに限定します。
 npmのユーザー／global設定とpnpmのユーザー認証設定を`/dev/null`へ、pnpmのグローバル設定・cache・stateを一時ディレクトリへ指定します。
 具体的な設定は[Phase 7の隔離検証手順](#phase-7のnodejsセキュリティ更新)を参照し、既存のホーム配下の認証設定を自動読込みさせません。
-この環境でVoltaのpnpm shimが起動できない場合は、承認版のpnpm 12.8.1本体とNode.js 24.22.3をそのプロセスのPATHへ指定します。
+この環境でVoltaのpnpm shimが起動できない場合は、承認版のpnpm 12.8.1本体とNode.js 24.24.0をそのプロセスのPATHへ指定します。
 プロジェクト・グローバルのツール設定は変更しません。
 
 実APIの画面確認は[専用PostgreSQL 17の手順](#phase-6の接続検証用postgresql-17)で保存済みDBを再利用します。

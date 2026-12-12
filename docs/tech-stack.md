@@ -56,11 +56,11 @@
 ### Node.js
 
 - Node.js 24系 LTS を採用する
-- 現行の固定版は24.22.3とし、ルートVolta・Webの継承設定・Web Dockerfile・Web CIで揃える
+- 現行の固定版は24.24.0とし、ルートVolta・Webの継承設定・Web Dockerfile・Web CIで揃える
 
-[24.22.3](https://nodejs.org/en/blog/release/v24.22.3)で2026年11月11日公開のセキュリティ修正を取り込む。
+[24.24.0](https://nodejs.org/en/blog/release/v24.24.0)で2026年12月9日公開の[セキュリティ修正](https://nodejs.org/en/blog/vulnerability/december-2026-security-releases)を取り込む。
 ローカルでは、Voltaのプロジェクト指定で実行版を揃える。
-根拠とローカル・Docker・実CIの実行結果は[Node.js更新の検証記録](testing.md#phase-7のnodejsセキュリティ更新)を参照する。
+ローカルとDockerでの確認方法は[Node.js更新時の隔離検証手順](testing.md#隔離検証の準備と実行経路)を参照する。
 
 ### Next.js
 
