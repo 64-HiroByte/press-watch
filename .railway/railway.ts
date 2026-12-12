@@ -1,7 +1,7 @@
 import { defineRailway, github, preserve, project, service } from "railway/iac";
 
 export default defineRailway(() => {
-  const pressWatch = github("64-HiroByte/press-watch", { branch: "phase-7/operations" });
+  const pressWatch = github("64-HiroByte/press-watch", { branch: "main" });
 
   const api = service("api", {
     source: pressWatch,
