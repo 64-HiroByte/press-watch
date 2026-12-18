@@ -65,14 +65,32 @@ PressWatchのWeb・API・定期取得はRailway Agentを使わない。
 
 ### 本人向け限定配置の閲覧制限
 
-Web入口をBasic認証で保護し、本番モードではページ・RSC・prefetch・静的ファイルを同じ条件で判定する。
-設定不足は503、未認証・不正な資格情報は認証入力を促すヘッダー付き401で拒否し、拒否時はAPIを呼ばない。
-保護する応答には`Cache-Control: private, no-store`を指定する。
-URLを知らせないことだけを閲覧制限とは扱わない。
+本番Webの公開範囲はサーバーの実行時環境変数 `PRESSWATCH_WEB_ACCESS_MODE` で指定する。
+一般公開の承認までは限定運用を維持する。
 
-`/health`は認証設定が有効なときに固定の生存応答を返す。
-DBの接続確認には、一覧とカテゴリ取得まで通す必要がある。
+| 設定 | 閲覧条件 | 認証なしの `/health` |
+| --- | --- | --- |
+| 未指定または `basic` | Basic認証必須。未認証・不正認証はチャレンジ付き401 | 200 |
+| `public` | 匿名閲覧可。Basic認証情報の設定・検証は不要 | 200 |
+| 空文字・その他の値、または限定運用で認証設定が欠落・不正 | 503 | 503 |
+
+値は完全一致で判定し、大文字や前後の空白は許容しない。
+限定運用では `PRESSWATCH_BASIC_AUTH_USER` と `PRESSWATCH_BASIC_AUTH_PASSWORD` の両方が必要で、空白だけの値やコロンを含むユーザー名は無効とする。
+ページ・RSC・先読み・静的ファイルに同じ閲覧条件を適用し、両モードで応答に `Cache-Control: private, no-store` を指定する。
+拒否時と `/health` ではAPIを呼ばない。
+DBの接続確認には一覧とカテゴリの取得まで通す必要がある。
 Basic認証は将来のユーザー登録機能とは別であり、Supabase Authを採用する場合は認証情報の検証と利用者ごとの所有者確認を設計する。
+
+### 一般公開から限定運用への切り戻し
+
+1. Webの `PRESSWATCH_WEB_ACCESS_MODE` を `basic` に変更するか、変数自体を削除する。
+   有効なBasic認証情報を保持していない場合は、上記の2変数を同時に設定する。
+2. Webを再配置し、`/health` の200を確認する。
+   新しい配置が有効になるまで、従来の公開状態が続く可能性がある。
+3. 外部HTTPS入口で、未認証・不正認証の一覧要求が `WWW-Authenticate` 付き401になることを確認する。
+   RSC・先読み・実在するJSとCSS・告知ファイルも未認証で401になり、応答に `private, no-store` が付くことを確認する。
+4. 正しい認証情報で記事とカテゴリの表示を確認する。
+   503や取得失敗画面は復旧成功と扱わず、匿名閲覧が続く場合は[停止手順](#検証と停止復旧)に従う。
 
 ### 限定配置のDB接続
 
@@ -398,7 +416,7 @@ WebのHTTPステータス・ヘッダーやRSC等の全経路を今回実測し�
 
 | サービス | 配置用の設定 | アプリ用の実行時設定 |
 | --- | --- | --- |
-| Web | `RAILWAY_DOCKERFILE_PATH=infra/docker/web.Dockerfile` | `PRESSWATCH_API_BASE_URL`に内部APIのHTTP URL、`PRESSWATCH_BASIC_AUTH_USER`と`PRESSWATCH_BASIC_AUTH_PASSWORD` |
+| Web | `RAILWAY_DOCKERFILE_PATH=infra/docker/web.Dockerfile` | `PRESSWATCH_API_BASE_URL`に内部APIのHTTP URL、`PRESSWATCH_WEB_ACCESS_MODE`は未指定または`basic`、`PRESSWATCH_BASIC_AUTH_USER`と`PRESSWATCH_BASIC_AUTH_PASSWORD`を設定 |
 | API | `RAILWAY_DOCKERFILE_PATH=infra/docker/python.Dockerfile`、`PORT=8000`、`HOST=0.0.0.0`、外向きIPv6有効、公開ドメイン・TCP Proxyなし | 読取り専用ロールの`DATABASE_URL`、`PRESSWATCH_DB_CA_CERT` |
 
 内部IPv4に対応するRailway環境では、APIの待受は`0.0.0.0`を使う。
@@ -479,7 +497,7 @@ planの終了0と追加・変更・削除ゼロを合格とし、終了2は未�
 差分が残る場合は内容を報告し、実環境を書き換えてゼロに合わせない。
 
 `preserve()`は実環境に同名変数が存在することを保証しない。
-値を表示せず、Webの`PRESSWATCH_API_BASE_URL`・`PRESSWATCH_BASIC_AUTH_USER`・`PRESSWATCH_BASIC_AUTH_PASSWORD`、APIと取得ジョブそれぞれの`DATABASE_URL`・`PRESSWATCH_DB_CA_CERT`のキーが存在することを別に確認する。
+現在の限定運用では値を表示せず、Webの`PRESSWATCH_API_BASE_URL`・`PRESSWATCH_BASIC_AUTH_USER`・`PRESSWATCH_BASIC_AUTH_PASSWORD`、APIと取得ジョブそれぞれの`DATABASE_URL`・`PRESSWATCH_DB_CA_CERT`のキーが存在することを別に確認する。
 欠落があれば未完了とし、この段階で追加・変更しない。
 変更ゼロは秘密値の正しさやサービスの正常動作の保証ではない。
 
@@ -506,7 +524,7 @@ Webと内部APIはそれぞれプロセス内のトークンバケットで要�
 
 | 対象 | 制限する要求 | 容量 | 補充 |
 | --- | --- | ---: | ---: |
-| Web | 本番モードでBasic認証を通過した `/` の要求（検索・ページ移動・RSC・先読みを含む） | 10件 | 毎秒1件 |
+| Web | 本番モードで閲覧を許可した `/` の要求（公開時の匿名閲覧、限定時の認証済み閲覧。検索・ページ移動・RSC・先読みを含む） | 10件 | 毎秒1件 |
 | 内部API | `GET /press-releases` と `GET /fixed-categories` の合計 | 20件 | 毎秒2件 |
 
 Webの静的ファイルと、両サービスの `/health` は制限枠を消費しない。
