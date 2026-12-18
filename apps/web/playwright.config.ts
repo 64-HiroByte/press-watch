@@ -1,24 +1,50 @@
 import { defineConfig, devices } from "@playwright/test";
 import { resolve } from "node:path";
+import {
+  control,
+  publicInvalidAuthPort,
+  publicPort,
+  publicRateLimitServers,
+  unavailableServers,
+  webOrigin,
+} from "./tests/support/access-servers";
 import { testBasicAuth, testBasicAuthEnv } from "./tests/support/basic-auth";
 import { fixedClockFile, smokeClockFile } from "./tests/support/rate-limit-clock";
 
 const devURL = "http://127.0.0.1:3105";
-const productionURL = "http://127.0.0.1:3106";
-const rateLimitURL = "http://127.0.0.1:3111";
+const productionPort = 3106;
+const rateLimitPort = 3111;
+const productionURL = webOrigin(productionPort);
+const rateLimitURL = webOrigin(rateLimitPort);
 
-const productionServerEnv = {
-  NODE_ENV: "production",
-  NEXT_TELEMETRY_DISABLED: "1",
-  PRESSWATCH_API_BASE_URL: "http://127.0.0.1:3107",
-};
+// Playwrightが起動元の設定を引き継ぐため、未指定のケースに混入させない。
+delete process.env.PRESSWATCH_WEB_ACCESS_MODE;
+delete process.env.PRESSWATCH_BASIC_AUTH_USER;
+delete process.env.PRESSWATCH_BASIC_AUTH_PASSWORD;
 
-const authenticatedProductionServerEnv = {
-  ...productionServerEnv,
-  ...testBasicAuthEnv,
+const clockEnv = {
   NODE_OPTIONS: `--require ${resolve("tests/support/server-clock.cjs")}`,
   PRESSWATCH_TEST_CLOCK_FILE: resolve("../../tmp/playwright/server-clock.json"),
 };
+
+function productionServer(
+  port: number,
+  env: Record<string, string>,
+  ready: "port" | "health" = "port",
+) {
+  return {
+    command: `pnpm start --hostname 127.0.0.1 --port ${port}`,
+    ...(ready === "health" ? { url: `${webOrigin(port)}/health` } : { port }),
+    env: {
+      NODE_ENV: "production",
+      NEXT_TELEMETRY_DISABLED: "1",
+      PRESSWATCH_API_BASE_URL: control,
+      ...env,
+    },
+    reuseExistingServer: false,
+    timeout: 120_000,
+  };
+}
 
 export default defineConfig({
   testDir: "./tests/e2e",
@@ -43,6 +69,7 @@ export default defineConfig({
       name: "production-smoke",
       testMatch: [
         "production.spec.ts",
+        "browsing.spec.ts",
         "list.spec.ts",
         "search.spec.ts",
         "category.spec.ts",
@@ -53,6 +80,16 @@ export default defineConfig({
         httpCredentials: { ...testBasicAuth, origin: productionURL },
       },
     },
+    {
+      name: "public-access",
+      testMatch: ["public-access.spec.ts", "browsing.spec.ts"],
+      use: { baseURL: webOrigin(publicPort) },
+    },
+    ...publicRateLimitServers.map(({ name, port }) => ({
+      name,
+      testMatch: "request-rate-limit.spec.ts",
+      use: { baseURL: webOrigin(port) },
+    })),
     {
       name: "request-rate-limit",
       testMatch: "request-rate-limit.spec.ts",
@@ -65,7 +102,7 @@ export default defineConfig({
   webServer: [
     {
       command: "node tests/support/api-server.mjs",
-      url: "http://127.0.0.1:3107/__ready",
+      url: `${control}/__ready`,
       reuseExistingServer: false,
       timeout: 10_000,
     },
@@ -76,36 +113,43 @@ export default defineConfig({
       reuseExistingServer: false,
       timeout: 120_000,
     },
-    {
-      command: "pnpm start --hostname 127.0.0.1 --port 3106",
-      url: `${productionURL}/health`,
-      env: {
-        ...authenticatedProductionServerEnv,
+    productionServer(
+      productionPort,
+      {
+        ...testBasicAuthEnv,
+        ...clockEnv,
         PRESSWATCH_TEST_RATE_LIMIT_CLOCK_FILE: smokeClockFile,
       },
-      reuseExistingServer: false,
-      timeout: 120_000,
-    },
-    {
-      command: "pnpm start --hostname 127.0.0.1 --port 3111",
-      url: `${rateLimitURL}/health`,
-      env: {
-        ...authenticatedProductionServerEnv,
+      "health",
+    ),
+    productionServer(
+      rateLimitPort,
+      {
+        ...testBasicAuthEnv,
+        ...clockEnv,
+        PRESSWATCH_WEB_ACCESS_MODE: "basic",
         PRESSWATCH_TEST_RATE_LIMIT_CLOCK_FILE: fixedClockFile,
       },
-      reuseExistingServer: false,
-      timeout: 120_000,
-    },
-    {
-      command: "pnpm start --hostname 127.0.0.1 --port 3110",
-      port: 3110,
-      env: {
-        ...productionServerEnv,
-        PRESSWATCH_BASIC_AUTH_USER: testBasicAuth.username,
-        PRESSWATCH_BASIC_AUTH_PASSWORD: "",
-      },
-      reuseExistingServer: false,
-      timeout: 120_000,
-    },
+      "health",
+    ),
+    productionServer(publicPort, {
+      ...clockEnv,
+      PRESSWATCH_WEB_ACCESS_MODE: "public",
+      PRESSWATCH_TEST_RATE_LIMIT_CLOCK_FILE: smokeClockFile,
+    }),
+    ...publicRateLimitServers.map(({ port, env }) =>
+      productionServer(port, {
+        ...clockEnv,
+        ...env,
+        PRESSWATCH_WEB_ACCESS_MODE: "public",
+        PRESSWATCH_TEST_RATE_LIMIT_CLOCK_FILE: fixedClockFile,
+      }),
+    ),
+    productionServer(publicInvalidAuthPort, {
+      ...testBasicAuthEnv,
+      PRESSWATCH_WEB_ACCESS_MODE: "public",
+      PRESSWATCH_BASIC_AUTH_USER: "invalid:user",
+    }),
+    ...unavailableServers.map(({ port, env }) => productionServer(port, env)),
   ],
 });
