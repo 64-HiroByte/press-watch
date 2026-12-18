@@ -11,13 +11,14 @@ PythonのAPI用venvは開発・本番とも`/app/.venv`に置き、本番ソー�
 
 | 対象 | 起動・設定 |
 | --- | --- |
-| Web | `node apps/web/server.js`。`HOSTNAME`は既定`0.0.0.0`、`PORT`は既定3000、`PRESSWATCH_API_BASE_URL`とBasic認証の2変数を実行時に設定する |
+| Web | `node apps/web/server.js`。`HOSTNAME`は既定`0.0.0.0`、`PORT`は既定3000。`PRESSWATCH_API_BASE_URL`と閲覧条件を実行時に設定する |
 | API | Uvicornを1 worker・reloadなしで起動する。`HOST`は既定`0.0.0.0`、`PORT`は既定8000、`DATABASE_URL`を実行時に設定する。Supabase接続時は`PRESSWATCH_DB_CA_CERT`も渡す |
 | ジョブ | 既存の`fetch_and_save_env_press`をentrypointとし、コンテナ引数をCLIへ渡す。`DATABASE_URL`を実行時に設定する |
 
 Webのstandalone出力は本番Dockerのビルド時だけ`PRESSWATCH_STANDALONE=1`で有効にする。
-本番Webは`PRESSWATCH_BASIC_AUTH_USER`と`PRESSWATCH_BASIC_AUTH_PASSWORD`を必要とし、設定不足は503を返す。
-`/health`は有効な認証設定のもとで固定の生存応答を返す。
+本番Webでは `PRESSWATCH_WEB_ACCESS_MODE` が未指定または `basic` のときだけBasic認証の2変数が必要になる。
+`public` なら認証情報なしで閲覧できる。
+[閲覧条件](deployment.md#本人向け限定配置の閲覧制限)が無効な場合は `/health` も503を返す。
 Railwayの設定値、DB接続の条件、公開前の確認は[限定配置手順](deployment.md#railwayでの限定配置手順)を参照する。
 開発Webは`pnpm --filter @press-watch/web exec node --version`で`verifyDepsBeforeRun: error`による依存検証を通し、成功後に`exec`でNext.js CLIへ置き換えて停止要求をCLIの終了処理へ渡す。
 依存ボリュームを再利用する場合も検証し、不整合があれば起動を失敗させる。
@@ -80,7 +81,7 @@ production_validation_cli() {
 
 4サービスを内部ネットワークだけに接続し、ホストへポートを公開しない。
 HTTPの確認にはWebイメージに含まれるNode.jsを使う。
-WebにはCompose内のダミー資格情報を使う。
+限定運用のWebにはCompose内のダミー資格情報を使う。
 このComposeは本番配置には使わない。
 
 同名のproject・イメージ・コンテナ・ネットワークがあれば作業を止めて確認する。
@@ -135,7 +136,43 @@ HTTP応答の確認はブラウザー操作の検証とは区別し、画面の�
 待機する合成scraper子プロセスでジョブを起動し、シグナルを上書きしない`docker stop`で猶予内の中断終了・子プロセスの停止を確認する。
 秘密情報を含まないダミー`.env`を一時contextのルート・Web配下へ置き、build contextと実行イメージへの非混入を確認する。
 
-途中で失敗した場合も、終了時は`production_validation_cli compose -f infra/compose.production-test.yml down`を実行する。
+### 匿名閲覧と限定運用への切り戻し
+
+上記の限定運用を確認した後、一時ソース内の `infra/compose.production-test.yml` を同じディレクトリに2部コピーする。
+それぞれ `web.environment` だけを次のように変更する。
+
+| コピー名 | `PRESSWATCH_WEB_ACCESS_MODE` | `PRESSWATCH_BASIC_AUTH_USER` と `PRESSWATCH_BASIC_AUTH_PASSWORD` |
+| --- | --- | --- |
+| `compose.public.yml` | `public` | 両方の行を削除 |
+| `compose.basic.yml` | `basic` | 元のダミー設定を維持 |
+
+まず次のコマンドでWebだけを作り直し、同じイメージ・API・DBで検証する。
+公開時の確認が済んだら、ファイル名を `infra/compose.basic.yml` に置き換えて再実行する。
+
+```bash
+(
+set -e
+file=infra/compose.public.yml
+production_validation_cli compose -p presswatch-production-validation -f "$file" config --quiet
+production_validation_cli compose -p presswatch-production-validation -f "$file" up -d --no-deps --force-recreate web
+)
+```
+
+切り替えのたびに上記の `exec -T web node` と同じ方法で `/health` の200を待ち、Webコンテナ内から確認する。
+
+1. 公開時は認証の2変数が未設定であることを値を出力せずに確認し、認証ヘッダーを送らずに一覧を取得する。
+   合成記事は新着順に1ページ目50件、`/?page=2` で残り12件が表示される。
+   `/?categories=air` は全52件、`/?q=土壌&categories=air` は1件、`/?q=ページ&categories=air&page=2` は全51件のうち最後の1件になる。
+2. 限定運用に戻した後は未認証・不正認証で一覧が `WWW-Authenticate` 付き401になり、正しい認証で合成記事とカテゴリを閲覧できることを確認する。
+   どちらのモードもHTTP 200だけで判断せず、表示した記事の順序・件数とカテゴリをAPIの応答と照合する。
+
+照合用の要求も[内部APIの制限](deployment.md#一般公開前の過剰要求対策)に含まれる。
+一覧とカテゴリをWeb経由と直接の両方で取得する場合は、各ケースの間を2秒以上空ける。
+429の場合は `Retry-After` に従って補充を待ち、取得失敗の表示がないことまで再確認する。
+
+### 検証の終了
+
+途中で失敗した場合も、終了時は`production_validation_cli compose -p presswatch-production-validation -f infra/compose.production-test.yml --profile job down`を実行する。
 今回作成したイメージ・一時領域だけを削除してから`unset PRESSWATCH_PRODUCTION_TEST_PASSWORD`で一時パスワードを破棄する。
 共有キャッシュの一括pruneや既存ボリュームの削除は行わない。
 
