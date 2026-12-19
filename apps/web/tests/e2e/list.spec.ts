@@ -1208,6 +1208,34 @@ test.afterEach(async ({ request }) => {
   expect((await request.post(`${control}/__reset`, { data: {} })).ok()).toBe(true);
 });
 
+test("記事ごとのリンク先を環境省のドメインと外部ホストに区別する", async ({ page, request }) => {
+  const longHost = `${"a".repeat(60)}.example.invalid`;
+  const destinations = [
+    ["env.go.jp", "環境省"],
+    ["www.env.go.jp", "環境省"],
+    ["notenv.go.jp", "notenv.go.jp"],
+    ["env.go.jp.example.invalid", "env.go.jp.example.invalid"],
+    [longHost, longHost],
+  ] as const;
+  const items = destinations.map(([host], index) => ({
+    ...result().items[0]!,
+    title: `合成記事${index}`,
+    source_url: `https://${host}/press/example.html`,
+  }));
+  await request.post(`${control}/__configure`, {
+    data: { "/press-releases": { body: result(items.length, items) } },
+  });
+  await page.goto("/");
+  const rows = page.getByRole("list", { name: "報道発表一覧" }).getByRole("listitem");
+  for (const [index, [, label]] of destinations.entries()) {
+    const row = rows.nth(index);
+    await expect(row.getByText(`リンク先：${label}`, { exact: true })).toBeVisible();
+    const link = row.getByRole("link", { name: items[index]!.title, exact: true });
+    await expect(link).toHaveAttribute("href", items[index]!.source_url);
+    await expect(link).toHaveAccessibleDescription(`リンク先：${label} 別の画面で開く`);
+  }
+});
+
 test.describe("記事リンクと一覧条件の保持", () => {
   const articleURL = "http://127.0.0.1:3107/test-article";
   const articleItem = { ...result().items[0]!, title: "確認用の合成記事", source_url: articleURL };
@@ -1255,7 +1283,7 @@ test.describe("記事リンクと一覧条件の保持", () => {
     await expect(article).toHaveAttribute("rel", /\bnoreferrer\b/);
     await expect(article).not.toHaveAttribute("title");
     await expect(article).toHaveAttribute("aria-describedby", /\S+/);
-    await expect(article).toHaveAccessibleDescription("別の画面で開く");
+    await expect(article).toHaveAccessibleDescription("リンク先：127.0.0.1 別の画面で開く");
     await expect(article.locator(".release-link-icon")).toBeVisible();
     await expect(article.locator(".release-link-icon")).toHaveAttribute("aria-hidden", "true");
     const keyword = page.getByLabel("キーワード", { exact: true });
@@ -1355,9 +1383,14 @@ for (const failed of ["/press-releases", "/fixed-categories", "both"]) {
     await request.post(`${control}/__reset`, { data: scenario });
     await page.goto("/");
     await expectSourceLink(page);
-    if (failed !== "/fixed-categories")
+    if (failed !== "/fixed-categories") {
       await expect(page.getByText("報道発表を取得できませんでした")).toBeVisible();
-    else await expect(page.getByRole("link", { name: "API由来の報道発表" })).toBeVisible();
+    } else {
+      const article = page.getByRole("link", { name: "API由来の報道発表" });
+      await expect(article).toBeVisible();
+      await expect(page.getByText("リンク先：example.invalid", { exact: true })).toBeVisible();
+      await expect(article).toHaveAccessibleDescription("リンク先：example.invalid 別の画面で開く");
+    }
     if (failed !== "/press-releases")
       await expect(page.getByText("カテゴリ選択肢を取得できませんでした")).toBeVisible();
     else await expect(page.getByText("大気", { exact: true })).toBeVisible();

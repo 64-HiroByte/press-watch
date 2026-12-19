@@ -3,6 +3,11 @@ import { ResultState } from "@/components/press-releases/result-state";
 import type { ApiResult, ListData } from "@/lib/press-releases-api";
 import type { Conditions } from "@/lib/press-release-query";
 
+function linkDestination(sourceUrl: string) {
+  const { hostname } = new URL(sourceUrl);
+  return hostname === "env.go.jp" || hostname.endsWith(".env.go.jp") ? "環境省" : hostname;
+}
+
 export function ListSummary({ list }: { list: ApiResult<ListData> | null }) {
   if (!list?.ok) return null;
   const { items, pagination } = list.data;
@@ -49,6 +54,7 @@ export function ListResults({
               id: item.source_url,
               title: item.title,
               detailUrl: item.source_url,
+              destination: linkDestination(item.source_url),
               publishedOn: item.published_at,
               categories: item.fixed_categories,
             }))}

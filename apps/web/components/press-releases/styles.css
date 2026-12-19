@@ -240,13 +240,20 @@ html.dark .release-workbench {
 
 .release-preview .release-row {
   display: grid;
-  grid-template-columns: 112px minmax(0, 1fr);
-  gap: 10px 24px;
+  grid-template-columns: 120px minmax(0, 1fr);
+  gap: 10px 16px;
   padding: 20px 0;
   border-bottom: 1px solid var(--border);
 }
 
 .release-preview .release-date {
+  display: flex;
+  grid-row: span 2;
+  flex-wrap: wrap;
+  align-content: start;
+  gap: 4px 12px;
+  min-width: 0;
+  overflow-wrap: anywhere;
   padding-top: 3px;
   font-size: 13px;
   color: var(--muted-foreground);
@@ -932,6 +939,10 @@ html.dark .release-display-tooltip {
   .release-preview .release-row {
     grid-template-columns: minmax(0, 1fr);
     gap: 10px;
+  }
+
+  .release-preview .release-date {
+    grid-row: auto;
   }
 
   .release-preview .release-categories {
