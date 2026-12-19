@@ -1,10 +1,22 @@
 import { expect, test } from "../support/production-test";
+import { expectSourceLink } from "../support/source-link";
 
 const control = "http://127.0.0.1:3107";
 
 test.beforeEach(async ({ request }) => {
   expect((await request.post(`${control}/__reset`, { data: {} })).ok()).toBe(true);
 });
+
+for (const width of [1280, 390]) {
+  test(`カテゴリ選択欄にPressWatchの独自分類であることを示す 幅${width}`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto("/");
+    if (width === 390) await page.getByRole("button", { name: "検索条件を設定" }).click();
+    const group = page.getByRole("group", { name: "カテゴリ", exact: true });
+    await expect(group.getByText(/PressWatch独自の分類/)).toBeVisible();
+    await expect(group).toHaveAccessibleDescription(/PressWatch独自の分類/);
+  });
+}
 
 test("全選択は未定義slugを保持し全解除と無変更操作を区別する", async ({ page, request }) => {
   await page.goto("/?q=適用済み&categories=air,unknown&page=2");
@@ -402,6 +414,7 @@ for (const [action, status] of [
     await expect(retained).toHaveCSS("opacity", "0.5");
     await expect(retained).toHaveAttribute("inert", "");
     await expect(retained).toHaveAttribute("aria-hidden", "true");
+    await expectSourceLink(page);
     await oldArticle.evaluate((link: HTMLAnchorElement) => link.focus());
     await expect(oldArticle).not.toBeFocused();
     await expect(page.locator(".release-results-summary")).toBeHidden();
