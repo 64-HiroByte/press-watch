@@ -1,6 +1,19 @@
 import { control } from "../support/access-servers";
 import { expect, test } from "../support/production-test";
 import { testBasicAuthHeaders } from "../support/basic-auth";
+import { expectSourceLink } from "../support/source-link";
+
+test("環境省の出典リンクとPressWatchによる一覧作成・独自分類を表示する", async ({
+  page,
+  request,
+}) => {
+  expect((await request.post(`${control}/__reset`, { data: {} })).ok()).toBe(true);
+  await page.goto("/");
+  await expectSourceLink(page);
+  await expect(page.getByText("出典：", { exact: false })).toBeVisible();
+  await expect(page.getByText(/この一覧はPressWatchが作成/)).toBeVisible();
+  await expect(page.getByText(/一覧と絞り込み.*カテゴリ.*PressWatch独自の分類/)).toBeVisible();
+});
 
 test("ヘルスチェック、一覧、静的ファイル、RSCと先読みをキャッシュさせない", async ({
   request,

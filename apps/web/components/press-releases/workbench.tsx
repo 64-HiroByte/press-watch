@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, useTransition, type FormEvent, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
-import { ChevronDownIcon, PencilLineIcon } from "lucide-react";
+import { ArrowUpRightIcon, ChevronDownIcon, PencilLineIcon } from "lucide-react";
 import { ScrollRegion } from "@/components/press-releases/scroll-region";
 import { DisplayTooltip } from "@/components/press-releases/display-tooltip";
 import { SidebarFilters } from "@/components/press-releases/sidebar-filters";
@@ -421,6 +421,28 @@ export function ListWorkbench({
                 </div>
               </header>
               <div className="release-content">
+                <div className="release-attribution">
+                  <p>
+                    出典：
+                    <a
+                      href="https://www.env.go.jp/press/index.html"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      aria-describedby="release-source-description"
+                    >
+                      環境省「報道発表一覧」
+                      <ArrowUpRightIcon className="release-link-icon" aria-hidden="true" />
+                    </a>
+                    <span id="release-source-description" hidden>
+                      別の画面で開く
+                    </span>
+                  </p>
+                  <p>この一覧はPressWatchが作成しています。</p>
+                  <p>
+                    一覧と絞り込みに使うカテゴリは、
+                    <span className="inline-block">PressWatch独自の分類です。</span>
+                  </p>
+                </div>
                 {isBusy && !updatingCategories ? (
                   <PressReleaseStatus state="loading" />
                 ) : (

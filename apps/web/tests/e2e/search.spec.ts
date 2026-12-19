@@ -1,4 +1,5 @@
 import { expect, test } from "../support/production-test";
+import { expectSourceLink } from "../support/source-link";
 
 const control = "http://127.0.0.1:3107";
 
@@ -307,6 +308,7 @@ test("検索中は操作を止め下書き編集を保持しドロワー成功�
   await expect(page.getByRole("dialog", { name: "検索条件" })).toBeHidden();
   await expect(trigger).toBeFocused();
   await expect(page.getByRole("link", { name: "API由来の報道発表" })).toBeHidden();
+  await expectSourceLink(page);
   await page.getByRole("button", { name: "検索条件を設定", exact: true }).click();
   for (const name of ["検索", "リセット"])
     await expect(page.getByRole("button", { name, exact: true })).toBeDisabled();

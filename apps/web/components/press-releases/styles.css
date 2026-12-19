@@ -216,6 +216,22 @@ html.dark .release-workbench {
   font-variant-numeric: tabular-nums;
 }
 
+.release-preview .release-attribution {
+  padding: 10px 0 16px;
+  border-bottom: 1px solid var(--border);
+  color: var(--muted-foreground);
+  font-size: 13px;
+  line-height: 1.7;
+}
+
+.release-preview .release-attribution a {
+  display: inline-flex;
+  align-items: center;
+  color: var(--foreground);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
 .release-preview .release-list {
   list-style: none;
   margin: 0;
@@ -254,7 +270,8 @@ html.dark .release-workbench {
   text-underline-offset: 4px;
 }
 
-.release-preview .release-title:focus-visible {
+.release-preview .release-title:focus-visible,
+.release-preview .release-attribution a:focus-visible {
   border-radius: 2px;
   outline: 2px solid var(--ring);
   outline-offset: 4px;
@@ -933,6 +950,7 @@ html.dark .release-display-tooltip {
 }
 
 .release-preview[data-text-size="large"] .release-date,
+.release-preview[data-text-size="large"] .release-attribution,
 .release-preview[data-text-size="large"] .release-category {
   font-size: 15px;
 }
@@ -946,6 +964,7 @@ html.dark .release-display-tooltip {
 .release-preview[data-text-size="large"] .release-date-field label,
 .release-preview[data-text-size="large"] .release-search-reset,
 .release-preview[data-text-size="large"] .release-category-action,
+.release-preview[data-text-size="large"] .release-category-help,
 .release-preview[data-text-size="large"] .release-sidebar-brand span {
   font-size: 14px;
 }
