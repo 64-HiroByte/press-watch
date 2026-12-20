@@ -1275,6 +1275,109 @@ PYTHONPATH=src uv run --locked --no-env-file python -m integration_tests.run_fet
 )
 ```
 
+## Phase 8の入力値上限とリクエスト数制限
+
+2026年12月21日、公開候補 `d2e9db0` をmacOS（arm64）で検証しました。
+[一覧API](requirements.md#req-012-一覧取得apiを提供すること)と[検索・絞り込み](requirements.md#req-013-検索絞り込みに対応したapiを提供すること)の入力上限、[Webと内部APIそれぞれの制限](deployment.md#一般公開前の過剰要求対策)が仕様と一致しました。
+内部APIはDB処理をMockにしてFastAPIに直接要求し、Webは本番ビルドを模擬APIに接続しました。
+[前回のDocker検証](production-docker.md#公開候補の匿名閲覧の検証)からの変更は文書のみで、今回はDocker・実DB・Railwayを使用していません。
+
+### 既存テストでの確認
+
+[隔離手順](#隔離検証の準備と実行経路)に従い、秘密ファイル・既存の認証設定や依存を含めず、設定とキャッシュを一時領域に分けます。
+APIは `apps/api` のマニフェスト、lockfile、`src`、`request_rate_limit_test_support.py`、`tests` 内の対象テスト2ファイルと `api_test_constants.py` を使用します。
+空の環境から一時領域内の `HOME` と `UV_CACHE_DIR` を指定し、`UV_NO_CONFIG=1`、`UV_KEYRING_PROVIDER=disabled`、`NETRC=/dev/null` を設定します。
+今回の検証では、インストール済みのPython 3.14.3の実行ファイルを `UV_PYTHON` に絶対パスで指定し、`UV_PYTHON_DOWNLOADS=never` でPythonの自動取得を無効にしました。
+`apps/api` で `uv sync --locked` を実行し、同じ環境設定でコピーのルートから次のコマンドを実行します。
+uv 0.11.2で入力境界9件と要求数制限2件がすべて成功しました。
+
+```bash
+(
+  set -e
+  cd apps/api
+  export PYTHONPATH=src:tests
+  suite=test_press_releases_api.PressReleaseListApiTest
+  uv run --locked --no-env-file python -m unittest -v \
+    "$suite.test_list_accepts_minimum_pagination_parameters" \
+    "$suite.test_list_accepts_maximum_pagination_parameters" \
+    "$suite.test_list_passes_maximum_page_size_to_repository" \
+    "$suite.test_list_rejects_out_of_range_pagination_parameters" \
+    "$suite.test_list_returns_empty_response_without_query_after_last_page" \
+    "$suite.test_list_accepts_maximum_title_query_length" \
+    "$suite.test_list_rejects_title_query_over_maximum_length" \
+    "$suite.test_fixed_category_normalization_preserves_search_and_pagination" \
+    "$suite.test_fixed_category_rejects_invalid_input_before_repository"
+  uv run --locked --no-env-file python -m unittest -v test_request_rate_limit
+)
+```
+
+入力境界の9件は要求数制限を常に許可する処理に差し替えます。
+[実時間の検証](#実時間での入力境界と復帰)と同じ5項目の上限に加え、ページ条件の下限・下限未満、空白除去前の文字数、空要素・重複除去前のカテゴリ指定数を確認しました。
+最終ページを超えても許容範囲内ならHTTP 200と空の `items`、`page=10001` なら422でした。
+
+WebはNode.js 24.24.0、pnpm 12.8.1で[本番ビルドとChromiumの準備](#webの画面テスト)を済ませ、隔離コピーのルートで次を実行します。
+Playwright 1.63.0で `public` のWebに匿名でアクセスし、Basic認証情報を設定しない場合とテスト用の値を残した場合の2件とも成功しました。
+
+```bash
+pnpm test:web --project=public-rate-limit-no-credentials --project=public-rate-limit
+```
+
+要求数制限のテストは時計を固定して枠を使い切り、次の結果を確認しました。
+どちらも枯渇時はHTTP 429と `Retry-After: 1` を返し、`/health` は200でした。
+
+| 対象 | 共有枠と拒否位置 | 時計を進めた結果 |
+| --- | --- | --- |
+| 内部API | 記事一覧とカテゴリ一覧の同時22要求で200が20件、429が2件。拒否時はDBセッション生成なし | 499ミリ秒で429、500ミリ秒で200。開始から120秒後は20件が200、次の1件が429 |
+| Web | 初回HTML・先読み・通常要求で10件。以降の検索を含む拒否時は模擬APIへの要求なし | 999ミリ秒で429、1,000ミリ秒で再読み込みが200。検索条件を維持して記事を表示 |
+
+初回復帰時に通る件数の実測はしていません。
+経過時間に応じて[内部API](../apps/api/src/press_watch_api/request_rate_limit.py)は毎秒2件、[Web](../apps/web/proxy.ts)は毎秒1件を容量まで補充する計算を実装で確認しました。
+
+### 実時間での入力境界と復帰
+
+一時的な確認処理で、時計を差し替えず、他の要求が枠を消費しない新規プロセスを使いました。
+内部APIは[既存テスト](../apps/api/tests/test_request_rate_limit.py)と同じ `ASGITransport` とDB処理のMockを使い、アプリの制限処理と共有枠をそのまま使用します。
+最初の10要求で、他の条件を有効に保ち、次の各行の2通りを順に `GET /press-releases` へ送ります。
+全5項目で期待どおり上限は200、超過は422となり、エラーの対象項目も一致しました。
+
+| 入力 | HTTP 200 | HTTP 422 |
+| --- | --- | --- |
+| `page` | 10,000 | 10,001 |
+| `page_size` | 100 | 101 |
+| `q` | 「水」100文字 | 末尾に空白を1文字追加 |
+| `fixed_category` の指定数 | 同名で `air` を20回 | 空要素を1件追加 |
+| `fixed_category` の各値 | `a` 100文字 | 末尾に空白を1文字追加 |
+
+続けて同じ枠で `GET /fixed-categories` と `GET /press-releases` を交互に送ります。
+422を含めて数え、復帰確認には記事一覧を使います。
+
+WebはPlaywright終了後にポートの解放を確認し、隔離コピーの `apps/web` から次の2プロセスを別々に起動します。
+Basic認証の2変数とテスト用時計の設定は渡さず、各サーバーの起動を確認してから次に進みます。
+
+1. `node tests/support/api-server.mjs` を起動し、10秒以内に `http://127.0.0.1:3107/__ready` が200で `ready: true` を返すことを確認します。
+2. 次のコマンドでWebを起動し、120秒以内に `http://127.0.0.1:3118/health` が200を返すことを確認します。
+
+   ```bash
+   NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 \
+   PRESSWATCH_WEB_ACCESS_MODE=public \
+   PRESSWATCH_API_BASE_URL=http://127.0.0.1:3107 \
+   pnpm start --hostname 127.0.0.1 --port 3118
+   ```
+
+3. 認証ヘッダーなしで `http://127.0.0.1:3118/` を1件ずつ取得し、復帰前後の模擬APIの `/__requests` を比較します。
+
+各経路の検証は起動後30秒以内とし、初回429が下表の範囲より早ければ停止し、上限までに出なければ追加要求せず判定を保留します。
+範囲内で最初の429と `Retry-After: 1` を確認したら、再起動や枠のリセットをせず1.1秒待ち、1回だけ再要求します。
+自然補充で初回429が遅れるため、復帰確認を含めて内部APIは最大25要求、Webは一覧に最大15要求としました。
+
+| 対象 | 初回429の想定範囲 | 実測 | 待機後の実測 |
+| --- | --- | --- | --- |
+| 内部API | 21～24件目 | 開始から14ミリ秒、21件目のカテゴリ一覧で429 | 1,101ミリ秒待機後の22件目が200。同じ制限インスタンスで空の `items` と正しい `pagination` を確認 |
+| Web | 11～14件目 | 開始から104ミリ秒、11件目で429 | 1,101ミリ秒待機後の12件目が200。同じ待受プロセスで合成記事のHTMLを確認し、記事一覧とカテゴリ一覧を再取得 |
+
+起動失敗や検証中断の場合も、今回起動したプロセスだけを停止し、ポートの解放を確認して専用の一時領域を撤去します。
+今回は検証用ポートに待受が残っていないことと、一時領域の削除を確認しました。
+
 ## 過去のWeb検証
 
 ### Phase 6-7のローカル確認実績
