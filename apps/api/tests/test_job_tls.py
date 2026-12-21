@@ -42,7 +42,7 @@ class CertificateEnvironmentTest(unittest.TestCase):
 
 
 class JobConnectionTest(unittest.TestCase):
-    """本番監督入口でTLSの弱い指定を許容しないこと"""
+    """本番の定期取得管理コマンドでTLSの弱い指定を許容しないこと"""
 
     def test_invalid_connection_settings_are_rejected(self) -> None:
         """ドライバー、接続先、認証情報、TLSの不適切な指定を拒否すること"""

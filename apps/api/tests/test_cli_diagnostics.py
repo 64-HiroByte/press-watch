@@ -1,4 +1,4 @@
-"""取得・保存CLIと監督CLIの診断出力の回帰テスト"""
+"""記事取得・保存コマンドと定期取得管理コマンドの診断出力の回帰テスト"""
 
 import json
 import os
@@ -64,7 +64,7 @@ class CliDiagnosticBoundaryTest(unittest.TestCase):
         )
 
     def test_missing_stderr_does_not_redirect_parser_diagnostics_to_stdout(self) -> None:
-        """stderrを閉じた取得・保存CLIと監督CLIは引数エラーをstdoutへ書かないこと"""
+        """stderrを閉じた記事取得・保存コマンドと定期取得管理コマンドは引数エラーをstdoutへ書かないこと"""
         for module in (fetch.__name__, 'press_watch_api.commands.run_fetch_job'):
             with self.subTest(module=module):
                 result = subprocess.run(
@@ -108,7 +108,7 @@ class CliDiagnosticBoundaryTest(unittest.TestCase):
                 self.assertEqual((result.returncode, result.stderr), (1, b''))
 
     def test_supervisor_argument_diagnostic_does_not_wait_for_full_blocking_stderr(self) -> None:
-        """監督CLIは自身の引数と取得・保存CLIに渡す引数のどちらに誤りがあっても、stderrの空きを待たず終了すること"""
+        """定期取得管理コマンドは自身の引数と記事取得・保存コマンドに渡す引数のどちらに誤りがあっても、stderrの空きを待たず終了すること"""
         command = [sys.executable, '-B', '-m', 'press_watch_api.commands.run_fetch_job']
         for option in ('--expected-db-name', '--dummy-private-input'):
             with self.subTest(option=option), full_pipe() as stderr:

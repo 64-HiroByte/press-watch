@@ -259,7 +259,7 @@ Basic認証付きの `production-smoke` でも、記事のリンク先、独自�
 
 ## 定期取得用scheduled-jobターゲット
 
-`scheduled-job`は既存`job`から派生し、依存とscraperを共有して監督CLIを起動する。
+`scheduled-job`は既存`job`から派生し、依存とscraperを共有して定期取得管理コマンドを起動する。
 既存`job`の入口・SIGINT・TLSなしの合成ファイル入力検証を維持し、`scheduled-job`はSIGTERMを使用する。
 既定ビルドは`PRESSWATCH_PYTHON_TARGET=production`でAPIを起動する。
 Railwayジョブではこのビルド引数を`scheduled-job`へ変更する。
