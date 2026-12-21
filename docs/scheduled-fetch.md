@@ -249,6 +249,7 @@ Deploy Logsで対象の予定実行に絞り、[実行結果の判定](#実行�
 
 `database operation failed` だけでは既知URLの読取り・保存・commitのどこで失敗したか特定できない。
 また、結果JSONの出力後に `operation=close committed=true` で終了コード1になることがある。
+[同じJSONで成否が異なる例](testing.md#phase-8での定期取得の成否判定)のように、必ず定期取得管理コマンドの終了理由と終了コードを照合し、異常時は[保存状態を確認してから再開を判断する](#停止再開)。
 
 記事取得・保存コマンドの診断メッセージはstderr、結果JSONはstdoutに出ます。
 定期取得管理コマンドは自身の警告を継承したstderrへ出します。

@@ -1378,6 +1378,88 @@ Basic認証の2変数とテスト用時計の設定は渡さず、各サーバ�
 起動失敗や検証中断の場合も、今回起動したプロセスだけを停止し、ポートの解放を確認して専用の一時領域を撤去します。
 今回は検証用ポートに待受が残っていないことと、一時領域の削除を確認しました。
 
+## Phase 8での定期取得の成否判定
+
+2026年12月21日、公開候補 `88a560c` をmacOS（arm64）、Python 3.14.3、uv 0.11.2で検証しました。
+取得とDB操作を模擬したところ、**新着を保存した正常終了と、commit後に保存用セッションを閉じたときの異常終了で、同じ結果JSONが出ました。**
+[予定実行で記事を取得したことの確認](scheduled-fetch.md#予定実行で記事を取得したことの確認)や取得処理の異常調査では、[実行結果の判定](scheduled-fetch.md#実行結果の判定)に従います。
+同じ実行のJSON、診断、定期取得管理コマンドの終了理由と終了コードを照合します。
+
+### 既存テストの実行範囲
+
+[API検証と同じ環境変数・認証設定の隔離](#既存テストでの確認)に加え、テストを起動する環境の `TMPDIR` に専用の一時領域を指定します。
+定期取得管理コマンドのテストで `JOB_ENV` を使う子プロセスには `TMPDIR` が引き継がれず、テスト用の合成CAがOS既定の一時領域に作られることがあります。
+このファイルは通常、定期取得管理コマンドの処理が終わると自動で削除されます。
+
+`apps/api` と `packages/scraper` の必要なソース、`pyproject.toml`、`uv.lock` を元の相対パスでコピーし、両方で `uv sync --locked` を実行します。
+準備確認用の `uv` を `PATH` に含め、`apps/api/tests` には下記5モジュールと `api_test_constants.py`、`fetch_cli_subprocess_support.py`、`fetch_job_subprocess_support.py`、`fetch_job_worker_subprocess_support.py`、`scraper_subprocess_support.py` を用意します。
+実際のscraperを起動する進捗出力テストでは子のuvに隔離設定が引き継がれないため、診断テストは4件に絞ります。
+隔離コピーのルートから次のコマンドを実行します。
+
+```bash
+(
+  set -e
+  cd apps/api
+  suite=test_cli_diagnostics.CliDiagnosticBoundaryTest
+  UV_OFFLINE=1 PYTHONPATH=src:tests uv run --locked --no-env-file python -B -m unittest -v \
+    test_run_fetch_job test_fetch_and_save_command test_fetch_and_save_transaction test_job_tls \
+    "$suite.test_argument_diagnostics_do_not_repeat_input" \
+    "$suite.test_missing_stderr_does_not_redirect_parser_diagnostics_to_stdout" \
+    "$suite.test_unwritable_stdout_reports_committed_result_failure" \
+    "$suite.test_unwritable_stdout_does_not_prevent_commit_when_stderr_is_full"
+)
+```
+
+定期取得管理コマンド12件、記事取得・保存コマンド10件、トランザクション20件、TLS設定5件、診断4件の計51件が成功し、Linux専用の `SupervisorTest` 11件はスキップしました。
+既知URLの読取り・保存・commitで同じ `StatementError` を発生させた3件は、いずれもJSONがなく、`database operation failed` と終了コード1を確認しました。
+別のテストではcommit後にJSONも診断も出力できず、終了コード1になることを確認しました。
+このときはテスト用の記録だけでcommitの呼び出しを確認できました。
+準備とDB接続確認は、既存テストと実装から `prepared` と `database_checked` がどちらも取得を開始せずに終了コード0を返すことを確認しました。
+
+### 模擬した月別巡回の実行結果
+
+隔離コピーの `apps/api` で上記と同じ実行環境を使い、一時スクリプトから[模擬ロック付きの `run_supervisor`](../apps/api/tests/fetch_job_subprocess_support.py) に子プロセスの起動引数を渡します。
+今回は `timeout=8`、`grace=1`（秒）を指定しました。
+`run_supervisor` の戻り値をプロセスの終了コードにし、実行ごとにstdoutとstderrを分けて取得します。
+
+1. 子プロセスで [CLIテストの補助コード](../apps/api/tests/fetch_cli_subprocess_support.py) と同様に、`db.get_session_factory` と `_scraper_process.run_scraper_process` を差し替えてから `runpy.run_module` で記事取得・保存コマンドを起動します。
+   月別巡回には `--archive-month-limit 6 --known-release-months 3 --verbose` を指定し、子からの外部接続と追加プロセスの起動を禁止します。
+2. scraperのstdoutには、起点の `source_url`、合成記事2件の `items`、月別URL（末尾 `202611.html`）1件の `fetched_page_urls`、`stop_reason` を含むJSONを返します。
+   通常は `archive_month_links_exhausted` とし、最初の月が全件既知なら記事を空にして `duplicate_release_detected` を指定します。
+   月別0ページのケースでは、scraperの終了コードを0とし、`items` と `fetched_page_urls` を空配列にします。
+3. 読取り用と保存用に別のMockセッションを返します。
+   読取り用の `scalar` は最新公開日、`scalars` は既知URLを1件返します。
+   [重複スキップのテスト](../apps/api/tests/test_fetch_and_save_transaction.py) と同様に分類ルールを固定し、保存用の `scalars` から合成記事の先頭1件を返して保存処理に件数を計算させます。
+   DB異常は保存用の `scalars` または `close` にそれぞれ `StatementError` を設定します。
+
+5件とも期待どおりでした。
+件数は取得・保存・スキップの順で、異常終了の3件では定期取得管理コマンドがすべて `acquisition_failed_save_state_unknown` を報告しました。
+
+| 入力・障害箇所 | 記事取得・保存コマンドの結果JSON | 終了理由または子プロセスの診断 | 定期取得管理コマンドの終了コード |
+| --- | --- | --- | --- |
+| 新着あり | 月別1ページ、2・1・1、`archive_month_links_exhausted` | `completed` | 0 |
+| 最初の月が全件既知 | 月別1ページ、0・0・0、`duplicate_release_detected` | `completed` | 0 |
+| scraperが正常終了し、月別ページ一覧が空 | なし | `archive crawl returned no month pages` | 1 |
+| 保存時に例外 | なし | `database operation failed` | 1 |
+| commit後のcloseで例外 | 新着ありと同じ | `operation=close committed=true` | 1 |
+
+Mockでは月別0ページで保存用セッションを作らず、保存時の例外でrollbackし、commit後のclose失敗ではrollbackしないことを確認しました。
+これらは内部の呼び出し記録です。
+実行結果だけで保存成否が分からない場合は、DB照合まで再実行を保留します。
+検証プロセスが残っていないことを確認し、一時領域を削除しました。
+
+### 過去の実績と今回の確認範囲
+
+2026年11月9日の予定実行は10:30 JST枠が月別1ページで0・0・0、16:30 JST枠が月別2ページで4・4・0となり、両枠とも `completed`、終了コード0でした。
+[12月7日の予定実行](scheduled-fetch.md#hobby移行と期限延長後の取得結果)でも保存件数とDB増加件数が一致しました。
+予定枠の近くに手動・設定適用・由来不明の成功しかない場合は、予定実行の成功に数えません。
+記録がないときは起動遅延や前回実行の残存を調べ、起動後の排他競合による終了3と区別します。
+
+12月9日の検証対象 `1d6d289` と今回の検証対象 `88a560c` の間で、API・scraper・Python用Dockerfile・合成HTMLに差分はありませんでした。
+そのため、[定期取得管理コマンドの検証](#定期取得管理コマンドを検証する)のうち進捗出力、Linuxでの時間切れ（124）とSIGTERM（143）、隔離PostgreSQLでの排他競合・commit前後の中断は過去の結果を利用しました。
+SIGINT（130）は[定期取得管理コマンド](../apps/api/src/press_watch_api/commands/run_fetch_job.py)の実装で確認しました。
+今回は実サイト、Docker、実DB、Railwayを使用していません。
+
 ## 過去のWeb検証
 
 ### Phase 6-7のローカル確認実績
