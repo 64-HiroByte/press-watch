@@ -752,9 +752,9 @@ Basic認証を外して一般公開する直前に、対象・取得方法・影
 
 ## 定期取得ジョブ
 
-`fetch-job`はAPIと分離した専用保存用ロールで動かし、同じ監督CLIを手動実行とRailway Cronに使用する。
+`fetch-job`はAPIと分離した専用保存用ロールで動かし、同じ定期取得管理コマンドを手動実行とRailway Cronに使用する。
 実行コマンド、TLS・権限、バックアップ、費用上限、期限管理、結果確認、停止・再開は[定期取得ジョブの運用](scheduled-fetch.md)を参照する。
-Docker構成とローカル検証は[本番用Docker](production-docker.md#定期取得用scheduled-jobターゲット)と[監督CLIの検証](testing.md#定期取得の監督cliを検証する)に記載する。
+Docker構成とローカル検証は[本番用Docker](production-docker.md#定期取得用scheduled-jobターゲット)と[定期取得管理コマンドの検証](testing.md#定期取得管理コマンドを検証する)に記載する。
 
 初回の手動取得では249件を追加し、既存データ保持・分類・API・Webの正常動作を確認した。
 定期取得の導入時に、両方の予定枠の起動・終了と、新着の保存・Web表示・DB件数の一致を確認した。

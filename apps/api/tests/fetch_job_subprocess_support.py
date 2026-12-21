@@ -1,4 +1,4 @@
-"""子プロセスの動作を模擬して監督CLIを実行"""
+"""子プロセスの動作を模擬して定期取得管理コマンドを実行"""
 
 from contextlib import contextmanager
 import os
@@ -17,20 +17,20 @@ WORKER_COMMAND = [sys.executable, '-B', str(WORKER_SUPPORT)]
 
 
 def run_job_with_mock_workers(*, check_only: bool) -> None:
-    """ロック保持と取得・保存CLIの設定エラーを模擬して監督CLIを実行
+    """ロック保持と記事取得・保存コマンドの設定エラーを模擬して定期取得管理コマンドを実行
 
     Args:
         check_only: ロック確認だけを行う場合はTrue
 
     Raises:
-        SystemExit: 監督CLIの終了コード
+        SystemExit: 定期取得管理コマンドの終了コード
     """
     certificate_environment = db_tls.certificate_environment
     popen = subprocess.Popen
 
     @contextmanager
     def certificate_with_warning():
-        """記事取得時だけ監督CLIで警告を出してからCA証明書を準備
+        """記事取得時だけ定期取得管理コマンドで警告を出してからCA証明書を準備
 
         Yields:
             テスト用のCA証明書を利用できる期間
@@ -44,7 +44,7 @@ def run_job_with_mock_workers(*, check_only: bool) -> None:
         """実際の継承設定でDBを使わない子プロセスを起動
 
         Args:
-            command: 監督CLIが指定したロック保持プロセスまたは取得プロセスの起動コマンド
+            command: 定期取得管理コマンドが指定したロック保持プロセスまたは取得プロセスの起動コマンド
             **kwargs: 入出力や環境の継承設定
 
         Returns:
@@ -75,16 +75,16 @@ def run_supervisor(
     grace: float,
     lock_arguments: tuple[str, ...] = (),
 ) -> int:
-    """ロック保持を模擬し、監督CLIからstdoutとstderrを継承する取得プロセスを起動
+    """ロック保持を模擬し、定期取得管理コマンドからstdoutとstderrを継承する取得プロセスを起動
 
     Args:
         worker_command: 取得プロセスのコマンド
-        timeout: 監督CLIの実行期限（秒）
+        timeout: 定期取得管理コマンドの実行期限（秒）
         grace: 停止の猶予（秒）
         lock_arguments: ロック保持を模擬する子プロセスに渡す追加引数
 
     Returns:
-        監督処理の終了コード
+        実行管理処理の終了コード
     """
     from press_watch_api.commands import run_fetch_job as job
     return job.supervise(

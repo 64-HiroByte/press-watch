@@ -1,4 +1,4 @@
-"""監督CLIの停止・回収テストでロック保持と記事取得を模擬する子プロセス"""
+"""定期取得管理コマンドの停止・回収テストでロック保持と記事取得を模擬する子プロセス"""
 
 import os
 from pathlib import Path
@@ -9,7 +9,7 @@ import time
 
 
 def hold_lock(scenario: str, record_directory: Path | None = None) -> int:
-    """ソケットで監督CLIと通信し、ロック保持プロセスの動作を模擬
+    """ソケットで定期取得管理コマンドと通信し、ロック保持プロセスの動作を模擬
 
     Args:
         scenario: 取得成功・競合・応答遅延・解放時の障害を選ぶ子プロセスの実行条件

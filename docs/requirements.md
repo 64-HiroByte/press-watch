@@ -302,7 +302,8 @@ Webの操作停止は[状態表示の仕様](frontend-ui.md#取得中失敗空�
 ## 4.3 現在の実装段階
 
 Phase 3 では、MVP のうち DB 保存の土台として、PostgreSQL 接続、`press_releases` テーブル、Alembic migration、DTO / repository / service 経由の保存処理、通常の重複 skip までを扱う。
-Phase 4 では、scraper CLI からDB保存までを接続する手動取得・保存コマンド、初回全件取得、通常の差分取得を実装済みである。
+Phase 4 では、scraper CLI の取得結果をDBに保存する記事取得・保存コマンドを実装した。
+手動での実行、初回全件取得、通常の差分取得に対応している。
 通常の差分取得では、DB内の最新公開月を含む直近3か月の `source_url` を既知URLとして使う。
 月別ページに記事が1件以上あり、そのURLがすべて既知URLに含まれると巡回を停止する。
 通常取得では保存済みレコードの内容を更新しない。

@@ -473,7 +473,7 @@ def _print_progress(enabled: bool, message: str, diagnostics) -> None:
     Args:
         enabled: 進捗を出力するかどうか
         message: 進捗メッセージ
-        diagnostics: 単独実行時は標準エラー出力、取得・保存CLIからの起動時は専用パイプ
+        diagnostics: 単独実行時は標準エラー出力、記事取得・保存コマンドからの起動時は専用パイプ
 
     Raises:
         OSError: 書込みまたはflushが失敗した場合

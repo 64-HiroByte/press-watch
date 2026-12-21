@@ -1,4 +1,4 @@
-"""取得・保存CLIの実際の入口を依存の差し替え付きで実行"""
+"""記事取得・保存コマンドの実際の入口を依存の差し替え付きで実行"""
 
 from contextlib import ExitStack, contextmanager
 import json

@@ -82,7 +82,7 @@ class JobFailureReportingTest(unittest.TestCase):
     """接続準備と取得の監視で異なる失敗理由を返すこと"""
 
     def test_invalid_configuration_stops_before_supervisor(self) -> None:
-        """接続設定が不十分なら監督処理を始めず設定エラーを報告すること"""
+        """接続設定が不十分なら実行管理処理を始めず設定エラーを報告すること"""
         with (
             patch.dict(os.environ, {}, clear=True),
             patch.object(job, 'supervise') as supervise,
@@ -120,7 +120,7 @@ class JobFailureReportingTest(unittest.TestCase):
         self.assertFalse(Path(supervise.call_args.args[1]['PGSSLROOTCERT']).exists())
 
     def test_monitor_shows_its_warning_and_only_fixed_child_diagnostics(self) -> None:
-        """監督CLIの警告と取得・保存CLIのエラーが届き、取得・保存CLIがstderrに直接書いた内容は混ざらないこと"""
+        """定期取得管理コマンドの警告と記事取得・保存コマンドのエラーが届き、記事取得・保存コマンドがstderrに直接書いた内容は混ざらないこと"""
         result = subprocess.run(
             [*JOB_COMMAND, 'job-with-warning'],
             env=JOB_ENV, text=True, capture_output=True, timeout=10,
@@ -254,7 +254,7 @@ class DiagnosticIdentityTest(unittest.TestCase):
                 spawn.assert_not_called()
 
     def test_explicit_identity_reaches_supervisor_and_internal_worker(self) -> None:
-        """引数で指定したロール名とDB名を監督処理とロック保持処理に渡すこと"""
+        """引数で指定したロール名とDB名を実行管理処理とロック保持処理に渡すこと"""
         expected = ('presswatch_fetch_writer', 'postgres')
         with (
             patch.object(job, 'connection_environment', return_value={}),
@@ -294,7 +294,7 @@ class DiagnosticIdentityTest(unittest.TestCase):
 
 @unittest.skipUnless(sys.platform == 'linux', 'プロセス群とsubreaperは本番と同じLinuxで検証')
 class SupervisorTest(unittest.TestCase):
-    """DBロックの動作を模擬して、監督CLIによる取得プロセスの起動と停止を検証"""
+    """DBロックの動作を模擬して、定期取得管理コマンドによる取得プロセスの起動と停止を検証"""
 
     def test_normal_completion_and_lock_conflict(self) -> None:
         """取得成功を返し、競合時は取得プロセスを起動しないこと"""
@@ -379,7 +379,7 @@ class SupervisorTest(unittest.TestCase):
         self.assertNotIn(RESULT_MARKER, result.stderr)
 
     def test_inherited_diagnostic_pipe_does_not_block_timeout(self) -> None:
-        """取得プロセスが継承したパイプを満杯にしても、期限になると監督CLIが取得プロセスを回収すること"""
+        """取得プロセスが継承したパイプを満杯にしても、期限になると定期取得管理コマンドが取得プロセスを回収すること"""
         with subprocess.Popen(
             [*JOB_COMMAND, 'supervise-full-pipe'],
             env=CLI_ENV,
@@ -403,7 +403,7 @@ class SupervisorTest(unittest.TestCase):
                         process.wait()
 
     def test_supervisor_diagnostic_with_full_stderr_does_not_block_exit(self) -> None:
-        """監督CLIのstderrが満杯でも終了時のフラッシュ待ちを起こさないこと"""
+        """定期取得管理コマンドのstderrが満杯でも終了時のフラッシュ待ちを起こさないこと"""
         with full_pipe() as stderr:
             os.set_blocking(stderr, True)
             result = subprocess.run(
