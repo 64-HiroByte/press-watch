@@ -733,6 +733,7 @@ def crawl_press_releases(
             archive_link,
             fetcher,
             observer=observer,
+            strict=snapshot_urls is not None,
         )
         fetched_page_urls.append(archive_link.url)
 
@@ -767,18 +768,22 @@ def crawl_press_releases(
 def parse_press_releases(
     html: str,
     base_url: str = BASE_URL,
+    *,
+    strict: bool = False,
 ) -> list[PressRelease]:
     """環境省の報道発表一覧HTMLから報道発表を抽出
 
     Args:
         html: 報道発表一覧ページのHTML
         base_url: 相対URLを絶対URLへ変換するための基準URL
+        strict: 全月保存時に一覧構造と記事なしの明示を確認するか
 
     Returns:
         抽出した報道発表のリスト
 
     Raises:
         InvalidPressReleaseUrlError: 発表リンクのURLが保存条件を満たさない場合
+        ValueError: 全月保存で一覧本文や記事0件の理由を確認できない場合
     """
 
     soup = BeautifulSoup(html, PARSER)
@@ -819,7 +824,53 @@ def parse_press_releases(
                 )
             )
 
+    if strict:
+        listing = soup.select_one('.p-press-release-list')
+        if listing is None or (
+            not items and not _is_empty_archive(listing, soup, base_url)
+        ):
+            raise ValueError('unconfirmed archive listing')
     return items
+
+
+def _is_empty_archive(listing: Tag, soup: BeautifulSoup, base_url: str) -> bool:
+    """月別表などの案内と区別して掲載なしの明示を確認
+
+    Args:
+        listing: 記事を抽出できなかった一覧
+        soup: 月別ページ全体
+        base_url: 巡回対象の月別URL
+
+    Returns:
+        掲載なしの表示を確認でき、見出しが対象年月と矛盾しない場合はTrue
+    """
+    if listing.find('details') is not None:
+        return False
+    heading = soup.find('h1')
+    if heading is not None:
+        month = _MONTH_LINK_RE.fullmatch(_tag_text(heading))
+        if month is None or base_url != (
+            f"{BASE_URL}/press/{month['year']}{int(month['month']):02d}.html"
+        ):
+            return False
+    if not listing.find('a') and re.fullmatch(
+        r'(?:該当する)?報道発表はありません。?', _tag_text(listing)
+    ):
+        return True
+    if heading is None:
+        return False
+    # 掲載なしの本文と同じ一覧内に月別表と付属機関の案内が続く。
+    for nav in listing.select(
+        ':scope > .c-table-month, :scope > .c-table-old-month__block, '
+        ':scope > .p-press-release-list__affiliated-organization'
+    ):
+        nav.decompose()
+    return (
+        listing.find('a') is None
+        and _tag_text(listing) in {
+            '現在、掲載情報はありません。', '現在、掲載情報はありません。 月別一覧',
+        }
+    )
 
 
 def parse_archive_month_links(
@@ -903,6 +954,7 @@ def _fetch_archive_page_releases(
     fetcher: Callable[[str], str],
     *,
     observer: CrawlStateObserver | None = None,
+    strict: bool = False,
 ) -> list[PressRelease]:
     """月別ページを取得して報道発表を抽出
 
@@ -910,6 +962,7 @@ def _fetch_archive_page_releases(
         archive_link: 取得対象の月別リンク
         fetcher: URLを受け取りHTMLを返す取得関数
         observer: ページ解析状態を通知するobserver
+        strict: 全月保存時に一覧構造と空月の明示を確認するか
 
     Returns:
         月別ページから抽出した報道発表
@@ -919,7 +972,10 @@ def _fetch_archive_page_releases(
     if observer is not None:
         observer.mark_parsing(archive_link.url)
     try:
-        releases = parse_press_releases(html, base_url=archive_link.url)
+        if strict:
+            releases = parse_press_releases(html, base_url=archive_link.url, strict=True)
+        else:
+            releases = parse_press_releases(html, base_url=archive_link.url)
     except Exception as exc:
         if observer is not None:
             observer.mark_parse_failed(archive_link.url, exc)

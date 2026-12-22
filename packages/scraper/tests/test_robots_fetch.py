@@ -586,6 +586,45 @@ class SnapshotTest(unittest.TestCase):
         self._crawl([robots, index, month, Response(page, 'text/html')],
                     [self.robots, env.PRESS_INDEX_URL, self.may, self.april], success=True)
 
+    def test_unconfirmed_empty(self) -> None:
+        """理由不明の0件は再解析用に保存し再開しても後続月を要求しないこと"""
+        blank = b'<section class="p-press-release-list"></section>'
+        self._crawl([Response(b'User-agent: *'), Response(self.index.read_bytes(), 'text/html'),
+                     Response(blank, 'text/html')], [self.robots, env.PRESS_INDEX_URL, self.may])
+        self.assertEqual((self.state / 'pages/archive-0001.html').read_bytes(), blank)
+        data = json.loads((self.state / 'manifest.json').read_bytes())
+        self.assertEqual(data['pages'][1]['status'], 'parse_failed')
+        self._crawl([], [], resume=True)
+
+    def test_empty_notice(self) -> None:
+        """記事なしの明示と一覧構造を確認できれば翌要求へ進むこと"""
+        empty = '<section class="p-press-release-list">報道発表はありません。</section>'
+        page = self.index.read_bytes()
+        self._crawl([Response(b'User-agent: *'), Response(page, 'text/html'),
+                     Response(empty.encode(), 'text/html'), Response(page, 'text/html')],
+                    [self.robots, env.PRESS_INDEX_URL, self.may, self.april], success=True)
+
+    def test_empty_with_month_table(self) -> None:
+        """対象年月の掲載なし表示と月別表が併存する場合に空月と判断すること"""
+        empty = (
+            '<h1>2026年5月</h1><div class="p-press-release-list">'
+            '<div class="c-component__block"><div class="wysiwyg">'
+            '現在、掲載情報はありません。</div></div>'
+            '<h2>月別一覧</h2><div class="c-table-month">'
+            '<a href="202604.html">4月</a></div></div>'
+        )
+        page = self.index.read_bytes()
+        for invalid in (
+            empty.replace('5月', '4月'),
+            empty.replace('現在、', '<a href="article.html"></a>現在、'),
+            empty.replace('<h2>', '<details>発表</details><h2>'),
+        ):
+            with self.subTest(html=invalid), self.assertRaises(ValueError):
+                env.parse_press_releases(invalid, self.may, strict=True)
+        self._crawl([Response(b'User-agent: *'), Response(page, 'text/html'),
+                     Response(empty.encode(), 'text/html'), Response(page, 'text/html')],
+                    [self.robots, env.PRESS_INDEX_URL, self.may, self.april], success=True)
+
     def test_interval_directives(self) -> None:
         """新規・再開の間隔指定と禁止はrobots取得後に停止すること"""
         for rule in ('Crawl-delay: 10', 'Request-rate: 1/10', 'Disallow: /press'):
