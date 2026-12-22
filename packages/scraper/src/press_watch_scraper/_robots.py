@@ -8,11 +8,12 @@ class RobotsCheckError(RuntimeError):
     """robotsの禁止または確認不能を表す例外"""
 
 
-def parse_robots(body: bytes) -> RobotFileParser:
+def parse_robots(body: bytes, *, reject_intervals: bool = False) -> RobotFileParser:
     """対応する行だけを検証・整理して標準パーサーで解析
 
     Args:
         body: UTF-8のrobots.txt本文
+        reject_intervals: 取得間隔の指定を検出した場合に巡回を止めるか
 
     Returns:
         共通User-agentの禁止ルールを保持するパーサー
@@ -57,7 +58,10 @@ def parse_robots(body: bytes) -> RobotFileParser:
             ):
                 raise RobotsCheckError('robots check failed: unsupported disallow path')
             lines.append(f'Disallow: {value}')
-        elif field in {'sitemap', 'crawl-delay', 'request-rate'}:
+        elif field in {'crawl-delay', 'request-rate'}:
+            if reject_intervals:
+                raise RobotsCheckError('robots check failed: interval directive')
+        elif field == 'sitemap':
             continue
         else:
             raise RobotsCheckError('robots check failed: unsupported directive')

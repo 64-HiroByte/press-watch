@@ -232,6 +232,12 @@ def _run(arguments, diagnostics) -> int:
 
         if args.all_archive_months or archive_month_limit_value > 0:
             source_url = args.url
+            snapshot_urls = (
+                {PRESS_INDEX_URL}
+                if args.url == PRESS_INDEX_URL and args.all_archive_months
+                and args.crawl_state_dir is not None
+                else None
+            )
 
             rate_limiter = _RequestRateLimiter(
                 interval_seconds=REQUEST_INTERVAL_SECONDS,
@@ -249,9 +255,12 @@ def _run(arguments, diagnostics) -> int:
                 Returns:
                     取得したページのHTML
                 """
+                if snapshot_urls is None:
+                    return fetch_press_page_html(url, rate_limiter=rate_limiter)
                 return fetch_press_page_html(
                     url,
                     rate_limiter=rate_limiter,
+                    snapshot_urls=snapshot_urls,
                 )
 
             crawl_state: CrawlState | None = None
@@ -301,6 +310,7 @@ def _run(arguments, diagnostics) -> int:
                 sleeper=sleep,
                 progress=progress,
                 observer=crawl_state,
+                snapshot_urls=snapshot_urls,
             )
             if crawl_state is not None:
                 crawl_state.mark_complete(crawl_result.stop_reason)
