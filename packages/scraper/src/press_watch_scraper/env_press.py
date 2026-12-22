@@ -1,6 +1,7 @@
 from collections.abc import Callable, Collection
 from dataclasses import dataclass
 from datetime import date
+from email.message import Message
 import http.client
 import re
 from time import monotonic, sleep
@@ -110,7 +111,9 @@ class _RequestRateLimiter:
         self._first_request_started_at: float | None = None
         self._last_request_started_at: float | None = None
         self._request_count = 0
-        self._robots_cache: dict[tuple[str, str, int] | None, RobotFileParser] = {}
+        self._robots_cache: dict[
+            tuple[tuple[str, str, int] | None, bool], RobotFileParser
+        ] = {}
 
     def wait(self) -> None:
         """次のHTTP要求を開始できるまで待機"""
@@ -243,6 +246,26 @@ class _InvalidUrlError(ValueError):
 
 class InvalidFetchUrlError(ValueError):
     """HTTP取得対象URLが不正な場合の例外"""
+
+
+class SnapshotRedirectError(InvalidFetchUrlError):
+    """全月保存での転送拒否"""
+
+
+class SnapshotPartialResponseError(ValueError):
+    """全月保存で部分応答を検出した場合の例外"""
+
+
+class SnapshotIncompleteBodyError(ValueError):
+    """全月保存で本文の受信完了を確認できない場合の例外"""
+
+
+class SnapshotResponseError(ValueError):
+    """全月保存で応答のステータスや形式が不正な場合の例外"""
+
+
+class SnapshotAccessError(ValueError):
+    """全月保存でアクセス制限の案内を検出した場合の例外"""
 
 
 class InvalidPressReleaseUrlError(ValueError):
@@ -442,6 +465,7 @@ def fetch_press_page_html(
     timeout: float = 20.0,
     *,
     rate_limiter: _RequestRateLimiter | None = None,
+    snapshot_urls: set[str] | None = None,
 ) -> str:
     """報道発表ページのHTMLを取得
 
@@ -449,14 +473,18 @@ def fetch_press_page_html(
         url: 取得対象のURL
         timeout: HTTPリクエストのタイムアウト秒数
         rate_limiter: 同じ取得処理内で共有する要求間隔制御とrobots解析結果
+        snapshot_urls: 公式一覧の全月保存で転送を拒否し送信を許可するURL集合
 
     Returns:
         レスポンスの文字コードに従ってデコードしたHTML
 
     Raises:
         InvalidFetchUrlError: 取得対象URLが取得条件を満たさない場合
+        SnapshotRedirectError: 全月保存で転送を拒否した場合
         RobotsCheckError: robotsの禁止または確認不能の場合
         HTTPError: HTTPエラー。応答は解放済み
+        UnicodeError: 全月保存で指定された文字コードを使って復号できない場合
+        ValueError: 全月保存で応答形式が不正または制限案内を検出した場合
     """
 
     try:
@@ -467,7 +495,7 @@ def fetch_press_page_html(
             f'validation={exc.reason}'
         ) from exc
 
-    request = Request(
+    original_request = Request(
         validated_url,
         headers={USER_AGENT_HEADER: USER_AGENT},
     )
@@ -479,20 +507,113 @@ def fetch_press_page_html(
         Args:
             request: 実際の送信対象
         """
-        _check_robots(request, timeout, rate_limiter)
+        if snapshot_urls is not None and (
+            request is not original_request
+            or request.full_url not in snapshot_urls
+            or request.host != 'www.env.go.jp'
+        ):
+            raise InvalidFetchUrlError('snapshot request rejected')
+        _check_robots(request, timeout, rate_limiter, strict=snapshot_urls is not None)
 
     try:
         with _open_same_origin_url(
-            request,
+            original_request,
             timeout,
             rate_limiter=rate_limiter,
             before_request=check,
+            redirect_handler=(
+                _RejectSnapshotRedirectHandler() if snapshot_urls is not None else None
+            ),
         ) as response:
             charset = response.headers.get_content_charset() or CHARSET
+            if snapshot_urls is not None:
+                return _snapshot_html(response, charset)
             return response.read().decode(charset, errors='replace')
     except HTTPError as exc:
         exc.close()
         raise
+
+
+def _snapshot_content_length(headers: Message) -> str | None:
+    """全月保存の応答で本文長と転送方式を確認
+
+    Args:
+        headers: robots.txt、公式一覧または月別ページの応答ヘッダー
+
+    Returns:
+        先頭の0を除いた10進表記の本文長。指定がなければNone
+
+    Raises:
+        SnapshotResponseError: ヘッダーの解析異常、未対応の転送方式、本文長の不正や矛盾がある場合
+    """
+    # ヘッダーだけの解析結果に本文が残る場合も、後続の指定を読み落とすおそれがある。
+    if headers.defects or headers.get_payload() or any(
+        '\n' in value or '\r' in value for _, value in headers.raw_items()
+    ):
+        raise SnapshotResponseError()
+    # HTTPResponseが分割転送として処理する単一のchunkedだけを許可する。
+    encodings = headers.get_all('Transfer-Encoding', [])
+    if encodings and (
+        len(encodings) != 1 or encodings[0].lower() != 'chunked' or 'Content-Length' in headers
+    ):
+        raise SnapshotResponseError()
+    # HTTPResponseが最初の指定で読み取りを終える前に、全指定を桁数に依存せず照合する。
+    expected = None
+    for value in headers.get_all('Content-Length', []):
+        digits = value.strip(' \t')
+        if not re.fullmatch(r'[0-9]+', digits):
+            raise SnapshotResponseError()
+        length = digits.lstrip('0') or '0'
+        if expected is not None and length != expected:
+            raise SnapshotResponseError()
+        expected = length
+    return expected
+
+
+def _snapshot_html(response: Any, charset: str) -> str:
+    """全月保存で部分応答や制限画面を保存対象から除外
+
+    Args:
+        response: 公式一覧または月別ページへの応答
+        charset: 本文の文字コード
+
+    Returns:
+        保存前の確認を通過したHTML
+
+    Raises:
+        SnapshotPartialResponseError: 部分応答を検出した場合
+        SnapshotResponseError: ステータスや応答形式が不正な場合
+        SnapshotIncompleteBodyError: 読み取り時の本文不足や宣言された長さとの不一致を検出した場合
+        UnicodeError: 文字コードが未対応または本文を復号できない場合
+        SnapshotAccessError: アクセス制限の案内を検出した場合
+    """
+    status = response.getcode()
+    if status == 206 or 'Content-Range' in response.headers:
+        raise SnapshotPartialResponseError()
+    if status != 200 or response.headers.get_content_type() != 'text/html':
+        raise SnapshotResponseError()
+    length = _snapshot_content_length(response.headers)
+    try:
+        body = response.read()
+    except http.client.IncompleteRead as exc:
+        raise SnapshotIncompleteBodyError() from exc
+    if length is not None and str(len(body)) != length:
+        raise SnapshotIncompleteBodyError()
+    try:
+        html = body.decode(charset)
+    except LookupError as exc:
+        raise UnicodeError('unknown snapshot encoding') from exc
+    soup = BeautifulSoup(html, PARSER)
+    notice = re.compile(
+        r'アクセス制限|アクセスが集中|メンテナンス中|access denied|service unavailable', re.I,
+    )
+    article_links = f'{SELECTOR_PRESS_RELEASE_BLOCK} a{SELECTOR_PRESS_RELEASE_LINK}'
+    for link in soup.select(f'.p-press-release-list {article_links}'):
+        link.decompose()
+    joined_text = ''.join(line.strip() for line in soup.get_text(strip=True).splitlines())
+    if notice.search(_tag_text(soup)) or notice.search(joined_text):
+        raise SnapshotAccessError()
+    return html
 
 
 def crawl_press_releases(
@@ -505,6 +626,7 @@ def crawl_press_releases(
     sleeper: Callable[[float], None] = sleep,
     progress: Callable[[str], None] | None = None,
     observer: CrawlStateObserver | None = None,
+    snapshot_urls: set[str] | None = None,
 ) -> PressReleaseCrawlResult:
     """月別アーカイブページを巡回して報道発表を取得
 
@@ -518,12 +640,13 @@ def crawl_press_releases(
         sleeper: 不足する要求間隔の待機に使う関数
         progress: 月別ページの処理状況を通知する関数
         observer: ページ計画と解析状態を通知するobserver
+        snapshot_urls: 公式一覧の全月保存時に検査済みの月別URLを登録する集合
 
     Returns:
         月別アーカイブページから取得した報道発表と巡回情報
 
     Raises:
-        ValueError: 月別ページ数または待機秒数の指定が不正な場合
+        ValueError: 月別ページ数や待機秒数が不正、または全月保存の一覧検査に失敗した場合
     """
 
     if archive_month_limit < 0:
@@ -546,9 +669,20 @@ def crawl_press_releases(
         )
 
         def fetcher(url: str) -> str:
+            """既定の取得処理に巡回条件を適用
+
+            Args:
+                url: 取得するページのURL
+
+            Returns:
+                取得したHTML
+            """
+            if snapshot_urls is None:
+                return fetch_press_page_html(url, rate_limiter=rate_limiter)
             return fetch_press_page_html(
                 url,
                 rate_limiter=rate_limiter,
+                snapshot_urls=snapshot_urls,
             )
 
     # 月別巡回では、index.htmlからは月別リンクだけを拾う。
@@ -560,7 +694,10 @@ def crawl_press_releases(
         archive_month_links = parse_archive_month_links(
             index_html,
             base_url=start_url,
+            strict=snapshot_urls is not None,
         )
+        if snapshot_urls is not None:
+            snapshot_urls.update(link.url for link in archive_month_links)
     except Exception as exc:
         if observer is not None:
             observer.mark_parse_failed(start_url, exc)
@@ -688,12 +825,15 @@ def parse_press_releases(
 def parse_archive_month_links(
     html: str,
     base_url: str = BASE_URL,
+    *,
+    strict: bool = False,
 ) -> list[ArchiveMonthLink]:
     """環境省の報道発表一覧HTMLから月別リンクを抽出
 
     Args:
         html: 報道発表一覧ページのHTML
         base_url: 相対URLを絶対URLへ変換するための基準URL
+        strict: 公式一覧の全月保存用に所属と年月別の送信先を検査するか
 
     Returns:
         抽出した月別アーカイブリンクのリスト
@@ -705,12 +845,19 @@ def parse_archive_month_links(
     soup = BeautifulSoup(html, PARSER)
     items: list[ArchiveMonthLink] = []
 
-    for link in soup.select(SELECTOR_ARCHIVE_MONTH_LINK):
+    links = soup.select(SELECTOR_ARCHIVE_MONTH_LINK)
+    if strict:
+        entries = soup.select('.c-table-month a, .c-table-month__table a')
+        if not entries or links != entries:
+            raise InvalidArchiveMonthUrlError('unconfirmed archive links')
+    for link in links:
         href = _attr_value(link, ATTR_HREF)
         aria_label = _attr_value(link, ATTR_ARIA_LABEL) or ''
         # 巡回順を決めるため、aria-labelの年月表記を使う。
         match = _MONTH_LINK_RE.fullmatch(aria_label)
         if href is None or match is None:
+            if strict:
+                raise InvalidArchiveMonthUrlError('incomplete archive link')
             continue
         try:
             archive_url = _resolve_http_url(base_url, href)
@@ -730,6 +877,16 @@ def parse_archive_month_links(
 
         year = int(match.group('year'))
         month = int(match.group('month'))
+        if strict and (row := link.find_parent('tr')) is not None:
+            year_cell = row.find(['th', 'td'])
+            if year_cell is None or _tag_text(year_cell) != f'{year}年':
+                raise InvalidArchiveMonthUrlError('unexpected archive year')
+        if strict and (
+            archive_url != f'{BASE_URL}/press/{year:04d}{month:02d}.html'
+            or not re.fullmatch(rf'(?:{year}年)?(?:{month:02d}|{month})月', _tag_text(link))
+            or '?' in href or '#' in href
+        ):
+            raise InvalidArchiveMonthUrlError('unexpected archive path')
         items.append(
             ArchiveMonthLink(
                 year=year,
@@ -982,6 +1139,31 @@ def _url_origin(url: str) -> tuple[str, str, int] | None:
     return scheme, hostname, port
 
 
+class _RejectSnapshotRedirectHandler(HTTPRedirectHandler):
+    """全月保存ではLocationの解析前に転送を拒否"""
+
+    def http_error_302(
+        self, req: Request, fp: Any, code: int, msg: str, headers: Any,
+    ) -> NoReturn:
+        """転送元応答を閉じて固定の診断に使う例外を送出
+
+        Args:
+            req: 転送元の要求
+            fp: 転送元の応答
+            code: HTTPステータス
+            msg: HTTPメッセージ
+            headers: 応答ヘッダー
+
+        Raises:
+            SnapshotRedirectError: 転送先の形式にかかわらず転送を拒否した場合
+        """
+        if fp is not None:
+            fp.close()
+        raise SnapshotRedirectError()
+
+    http_error_301 = http_error_303 = http_error_307 = http_error_308 = http_error_302
+
+
 class _RejectRobotsRedirectHandler(HTTPRedirectHandler):
     """robots取得時のredirectを送信前に拒否するhandler"""
 
@@ -1016,6 +1198,8 @@ def _check_robots(
     request: Request,
     timeout: float,
     rate_limiter: _RequestRateLimiter,
+    *,
+    strict: bool = False,
 ) -> None:
     """実行内のrobotsを再利用して送信対象の許可を確認
 
@@ -1023,6 +1207,7 @@ def _check_robots(
         request: 許可確認する要求
         timeout: robots要求のタイムアウト秒数
         rate_limiter: robotsと対象ページで共有する間隔制御・キャッシュ
+        strict: 全月保存用に応答形式と本文長を検査し、取得間隔の指定を拒否するか
 
     Raises:
         RobotsCheckError: 禁止またはrobots確認不能の場合
@@ -1036,8 +1221,9 @@ def _check_robots(
     # urlunsplitだけでは失われる末尾の空queryも、実際の送信先と同じ形で保持する。
     if '?' in request.full_url.partition('#')[0]:
         target_url += f'?{parts.query}'
-    origin = _url_origin(request.full_url)
-    if origin not in rate_limiter._robots_cache:
+    # 通常取得で受理した応答が全月保存の追加条件を満たすとは限らない。
+    cache_key = (_url_origin(request.full_url), strict)
+    if cache_key not in rate_limiter._robots_cache:
         robots_url = urlunsplit(
             (parts.scheme, parts.netloc, '/robots.txt', '', '')
         )
@@ -1049,22 +1235,29 @@ def _check_robots(
                 robots_request,
                 timeout,
                 rate_limiter=rate_limiter,
-                robots_request=True,
+                redirect_handler=_RejectRobotsRedirectHandler(),
             ) as response:
                 content_type = response.headers.get('Content-Type', '')
                 media_type = content_type.partition(';')[0].strip().lower()
                 if (
                     response.getcode() != 200
                     or media_type != 'text/plain'
+                    or (strict and 'Content-Range' in response.headers)
                 ):
                     raise RobotsCheckError('robots check failed: unexpected response')
+                content_length = (
+                    _snapshot_content_length(response.headers) if strict
+                    else response.headers.get('Content-Length')
+                )
                 try:
                     body = response.read(MAX_ROBOTS_BODY_BYTES + 1)
                 except http.client.IncompleteRead as exc:
                     raise RobotsCheckError('robots check failed: incomplete body') from exc
                 if len(body) > MAX_ROBOTS_BODY_BYTES:
                     raise RobotsCheckError('robots check failed: body too large')
-                content_length = response.headers.get('Content-Length')
+                # 終端前の切断も空本文になり得るため、全月保存では明示された0バイトだけを許す。
+                if strict and not body and content_length is None:
+                    raise RobotsCheckError('robots check failed: incomplete body')
                 if content_length is not None:
                     try:
                         expected_length = int(content_length)
@@ -1073,18 +1266,20 @@ def _check_robots(
                     if expected_length != len(body):
                         raise RobotsCheckError('robots check failed: incomplete body')
                 try:
-                    parser = parse_robots(body)
+                    parser = parse_robots(body, reject_intervals=strict)
                 except RobotsCheckError as exc:
                     raise RobotsCheckError('robots check failed: invalid response') from exc
         except RobotsCheckError:
             raise
+        except SnapshotResponseError as exc:
+            raise RobotsCheckError('robots check failed: invalid response') from exc
         except HTTPError as exc:
             exc.close()
             raise RobotsCheckError('robots check failed: HTTP error') from exc
         except Exception as exc:
             raise RobotsCheckError('robots check failed: fetch failed') from exc
-        rate_limiter._robots_cache[origin] = parser
-    if not rate_limiter._robots_cache[origin].can_fetch(
+        rate_limiter._robots_cache[cache_key] = parser
+    if not rate_limiter._robots_cache[cache_key].can_fetch(
         USER_AGENT,
         target_url,
     ):
@@ -1097,27 +1292,23 @@ def _open_same_origin_url(
     *,
     rate_limiter: _RequestRateLimiter,
     before_request: Callable[[Request], None] | None = None,
-    robots_request: bool = False,
+    redirect_handler: HTTPRedirectHandler | None = None,
 ) -> Any:
-    """同一オリジンのリダイレクトだけを許可してURLを開く
+    """転送を拒否するか同一オリジンだけに制限してURLを開く
 
     Args:
         request: 取得対象のHTTP Request
         timeout: HTTPリクエストのタイムアウト秒数
         rate_limiter: 初回要求とredirect先で共有する要求間隔制御
         before_request: 各HTTP送信前の許可確認
-        robots_request: robots要求としてredirectを拒否するかどうか
+        redirect_handler: robots確認や全月保存で転送を拒否するhandler。Noneなら同一オリジンのみ許可
 
     Returns:
         context managerとして利用できるHTTPレスポンス
     """
 
     opener = build_opener(
-        (
-            _RejectRobotsRedirectHandler()
-            if robots_request
-            else _SameOriginRedirectHandler()
-        ),
+        redirect_handler if redirect_handler is not None else _SameOriginRedirectHandler(),
         _RateLimitedHTTPHandler(rate_limiter, before_request),
         _RateLimitedHTTPSHandler(rate_limiter, before_request),
     )
