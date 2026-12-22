@@ -207,10 +207,14 @@ OSによる強制終了など、捕捉できない終了についてrollback呼�
 ## scraper を単体で起動する
 
 実HTTP取得では、対象originの`/robots.txt`を同じUser-Agentで先に取得し、通常取得・月別巡回・再開・ページのredirect先それぞれの禁止を送信前に確認します。
-robots要求も既存の3秒以上の要求間隔制御を通し、同じ実行内では解析結果を再利用します。
+robots要求も既存の3秒以上の要求間隔制御を通し、同じ実行内ではオリジンと検査条件が一致する場合に解析結果を再利用します。
 単一の`User-agent: *`グループと通常の`Disallow`によるパス前方一致に対応します。
 空行・コメント・空の`Disallow`はほかの禁止ルールを取り消さず、正常な空本文・コメントのみの本文は制限なしとします。
-`Sitemap`・`Crawl-delay`・`Request-rate`は判定に使用せず、要求間隔は既存の3秒以上を維持します。
+`Sitemap`は判定に使用しません。
+既定の公式一覧で`--all-archive-months`と`--crawl-state-dir`を併用すると、`Crawl-delay`・`Request-rate`があれば停止し、同一オリジンの転送も拒否します。
+この全月保存では、robots.txtの部分応答や本文長の矛盾などを検出した場合も一覧を要求しません。
+切断と区別するため、空のrobots.txtは`Content-Length`で0バイトと明示されている場合だけ受け付けます。
+定期取得を含むほかのモードでは従来どおり`Crawl-delay`・`Request-rate`を判定に使用せず、要求間隔は3秒以上を維持します。
 `Allow`、複数グループ、ワイルドカード・終端記号、不正な行、その他の未対応形式は確認不能として停止します。
 取得対象のパスが`//`で始まる場合も、判定の対応範囲外として送信前に停止します。
 robots応答はHTTP 200・`text/plain`・UTF-8（先頭BOM可）・512 KiB以下を受理し、本文不足が判明した場合も停止します。
@@ -246,8 +250,16 @@ JSONをファイルに残す場合は、実行ごとに所有者専用の一時�
 )
 ```
 
-実HTTPで全月別アーカイブを巡回し、結果をスナップショットとして残す場合は次の形です。
-全月取得を実行する前に、現在のrobots.txtと利用条件を再確認します。
+### 全月取得と再開
+
+実HTTPで全月別アーカイブを巡回する前に、[環境省の利用条件とrobots.txt](scraping-env-go-jp.md#対象)、参照先の規約と[送信先の制限](scraping-env-go-jp.md#巡回対象ページ)を確認します。
+取得可否が不明な場合や、アクセス制限・取得失敗が発生した場合は停止し、自動で再試行しません。
+要求間隔の制御はプロセスごとに独立しています。
+月別363ページならrobots.txtと一覧を含む365要求で、最終要求開始まで最短でも18分12秒かかります。
+[本番の予定](scheduled-fetch.md#現在の構成)と他の手動取得を確認し、起動の遅れや応答時間を見込んでも重なるおそれのない時間帯を選びます。
+秘密ファイルや既存の認証設定を読まないよう、必要なソースとロックファイルで環境を分け、専用のホームとキャッシュを使います。
+以下の例は依存関係を事前に準備し、必要な環境変数だけを引き継いだシェルで実行します。
+直接接続できることを確認し、`no_proxy='*'`と`NETRC=/dev/null`を設定してプロキシや既存の認証情報を使わないようにします。
 `--crawl-state-dir` はローカルで行う初回全件取得の途中保存と手動再開専用です。
 本番環境へ配置せず、定期差分取得、実行履歴、再試行管理には使用しません。
 保存期間に合う、リポジトリと開発コンテナのマウント範囲外の非公開ディレクトリを用意し、その中に実行ごとの作業領域を作ります。
@@ -260,12 +272,14 @@ PW_CRAWL_DIR=$(umask 077; mktemp -d "${PW_CRAWL_PARENT:?}/env-press.XXXXXX") &&
 ```
 
 作成が成功してから取得を始めます。
+開始・再開のたびに日時と実行条件をstate外に記録し、コマンドの終了コードも控えます。
 再開・削除では表示された同じ作業領域を使い、シェルを開き直した場合は `PW_CRAWL_DIR` にその絶対パスを設定します。
 最終JSONが既にある場合は内容と処理結果を確認し、ファイルを保全してから再実行の要否を判断します。
 
 ```bash
 (
   set -e
+  umask 077
   cd packages/scraper
   test ! -e "${PW_CRAWL_DIR:?}/env_press_all.json" && test ! -L "$PW_CRAWL_DIR/env_press_all.json" || exit 1
   PYTHONPATH=src \
@@ -279,14 +293,24 @@ PW_CRAWL_DIR=$(umask 077; mktemp -d "${PW_CRAWL_PARENT:?}/env-press.XXXXXX") &&
 )
 ```
 
-途中で取得または解析に失敗した場合は、同じ巡回条件とstateディレクトリを指定して再開します。
+中断・解析失敗・出力失敗時はstateと既存の出力を保全します。
+原因と取得条件、保存済みページの鮮度を確認し、再利用できる場合だけ同じ巡回条件とstateディレクトリを指定して再開します。
 取得失敗ページは再取得し、解析失敗ページは保存済みHTMLから再解析します。
+保存済みHTMLからは元の通信の完了を再検査できないため、転送の中断が疑われるページはそのまま再利用せず、取得条件と追加のアクセスを確認します。
+全月保存の取得失敗時は、[診断理由](scraping-env-go-jp.md#全月保存時の取得失敗理由)を標準エラー出力とmanifestの`failure.reason`で確認します。
+アクセス制限が原因の場合は、制限の解除と取得可否を確認できるまで再開しません。
+完了済みのstateでも`--resume`はmanifestの`completed_at`を更新します。
+再開・削除の前に元の値をstate外に控え、初回完了時とページ再取得時はそれぞれの取得期間と完了日時を残します。
+保存HTMLだけでJSONを再生成した場合は、元の取得完了日時を維持し、再生成日時を別に記録します。
+日時はタイムゾーン付きISO 8601で記録し、再開ごとに未使用の出力名を選びます。
 
 ```bash
 (
   set -e
+  umask 077
   cd packages/scraper
-  test ! -e "${PW_CRAWL_DIR:?}/env_press_all.json" && test ! -L "$PW_CRAWL_DIR/env_press_all.json" || exit 1
+  output="${PW_CRAWL_DIR:?}/env_press_resumed.json"
+  test ! -e "$output" && test ! -L "$output" || exit 1
   PYTHONPATH=src \
   uv run --locked --no-env-file python -m press_watch_scraper \
     --all-archive-months \
@@ -294,7 +318,7 @@ PW_CRAWL_DIR=$(umask 077; mktemp -d "${PW_CRAWL_PARENT:?}/env-press.XXXXXX") &&
     --resume \
     --verbose \
     --no-stdout-json \
-    --output "${PW_CRAWL_DIR:?}/env_press_all.json"
+    --output "$output"
 )
 ```
 
@@ -304,8 +328,10 @@ PW_CRAWL_DIR=$(umask 077; mktemp -d "${PW_CRAWL_PARENT:?}/env-press.XXXXXX") &&
 ```bash
 (
   set -e
+  umask 077
   cd packages/scraper
-  test ! -e "${PW_CRAWL_DIR:?}/env_press_all.json" && test ! -L "$PW_CRAWL_DIR/env_press_all.json" || exit 1
+  output="${PW_CRAWL_DIR:?}/env_press_refetched.json"
+  test ! -e "$output" && test ! -L "$output" || exit 1
   PYTHONPATH=src \
   uv run --locked --no-env-file python -m press_watch_scraper \
     --all-archive-months \
@@ -314,11 +340,31 @@ PW_CRAWL_DIR=$(umask 077; mktemp -d "${PW_CRAWL_PARENT:?}/env-press.XXXXXX") &&
     --refetch-invalid-pages \
     --verbose \
     --no-stdout-json \
-    --output "${PW_CRAWL_DIR:?}/env_press_all.json"
+    --output "$output"
 )
 ```
 
-最終JSONの内容を確認し、後続検証でHTMLを再利用しないことを確認してから、完了stateを削除します。
+### 全月取得後の照合
+
+取得コマンドの正常終了を確認し、保存済みHTML・manifest・最終JSONを読み直します。
+照合のためのHTTP要求は送りません。
+
+1. 各HTMLのサイズとSHA-256をmanifestと照合します。
+   一覧の「月別一覧」「過去の月別一覧」の各見出しから、リンク用クラスや`aria-label`を使わず、すべてのリンクを拾います。
+   行の年と表示月を確認し、元URLで解決した年月とURLの組を重複も含めて`archive_month_links`と照合します。
+   リンクのない月は数えず、形式の異なるリンクや途中の抜けを調べます。
+2. URLの重複を除いた月が1件以上あり、manifestの月別対象と`fetched_page_urls`に過不足・重複がなく、一覧を含む全ページが`parsed`であることを確認します。
+   manifestが`complete`で、manifestとJSON双方の`stop_reason`が`archive_month_links_exhausted`であることを確認します。
+3. 全月のHTMLを元の月別URLで再解析し、重複除外前の件数・公開年月・URLを月ごとに調べます。
+   別途、Python標準の`html.parser`で一覧本文の全リンクを拾い、表題とリンク先から確認した月別表や付属機関の案内を除きます。
+   日付の形式や記事リンク用クラスを候補の条件にせず、各月の元URLで解決したURLの出現回数、見出しの日付、タイトルを通常の抽出結果と照合します。
+   1日分の見出し変更や重複に隠れた1件の欠落も調べられるよう、0件、年月違い、重複、リンクや日付の不備は元のHTMLに戻って判断します。
+4. 月別候補数と記事件数が各配列の長さに一致し、記事が1件以上あり、全月のURL集合が重複のない`items`のURL集合と一致することを確認します。
+   対象月・公開日・件数を過去の実績と比較します。
+   取得完了日時、再生成の有無と日時、保存先、件数とSHA-256を原本とともに非公開で後続検証まで保全します。
+
+欠落がある場合、差を説明できない場合や取得完了日時を特定できない場合は、stateを残して完了を保留します。
+照合と日時の記録を終え、後続検証でHTMLを再利用しないことを確認してから、完了stateを削除します。
 cleanupは、有効な`complete` manifestと管理対象ファイルだけを持つstateに限定し、未完了、破損、symlink、管理外ファイルを検出した場合は何も削除しません。
 
 ```bash
@@ -335,6 +381,8 @@ cleanupは、有効な`complete` manifestと管理対象ファイルだけを持
 HTMLとmanifestは原子的に置換し、stateディレクトリを`0700`、ファイルを`0600`で作成します。
 stateには取得した公開ページ本文とURLが含まれるため、Git管理外のローカル一時データとして扱います。
 SHA-256は偶発的な破損検出に使い、改ざんを証明する電子署名としては扱いません。
+
+### 進捗と件数指定の確認
 
 取得中の要求番号、開始からの経過秒、待機の残り秒数、月別ページの年月・ページ番号・対象件数、巡回状態に記録したページIDをターミナルで確認したい場合は、`--verbose` を指定します。
 進捗は実行中に stderr へ出力し、stdout のJSONとは分けて扱います。
