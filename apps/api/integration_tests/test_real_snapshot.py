@@ -12,12 +12,10 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from integration_tests.database import prepare_test_database
-from integration_tests.real_snapshot_validation import load_validated_snapshot
 from integration_tests.run_real_snapshot import (
-    EXPECTED_SNAPSHOT_COUNT,
-    EXPECTED_SNAPSHOT_SHA256,
     REAL_SNAPSHOT_PATH_ENV,
-    SNAPSHOT_FETCHED_AT_TEXT,
+    SNAPSHOT_20261222_SHA256_ENV,
+    load_real_snapshot,
 )
 from integration_tests.sql_statement_counter import count_save_sql_statements
 from press_watch_api.commands.fetch_and_save_env_press import ScraperCliRelease
@@ -32,9 +30,6 @@ from request_rate_limit_test_support import RATE_LIMIT_DEPENDENCY_OVERRIDE
 
 
 _DEFAULT_PAGE_SIZE = 50
-_EXPECTED_TOTAL_PAGES = 689
-_LAST_PAGE = 689
-_PAGE_AFTER_LAST = 690
 _SEARCH_QUERY = "気候変動"
 
 
@@ -47,12 +42,12 @@ class RealSnapshotPostgreSQLIntegrationTest(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls) -> None:
+        """原本の再検証に成功してからテスト専用DBを初期化"""
+
         snapshot_path = os.environ[REAL_SNAPSHOT_PATH_ENV]
-        cls.snapshot = load_validated_snapshot(
+        cls.snapshot = load_real_snapshot(
             Path(snapshot_path),
-            expected_count=EXPECTED_SNAPSHOT_COUNT,
-            expected_sha256=EXPECTED_SNAPSHOT_SHA256,
-            fetched_at_text=SNAPSHOT_FETCHED_AT_TEXT,
+            snapshot_20261222_sha256=os.getenv(SNAPSHOT_20261222_SHA256_ENV),
         )
         cls.engine = prepare_test_database()
 
@@ -61,14 +56,19 @@ class RealSnapshotPostgreSQLIntegrationTest(unittest.TestCase):
         cls.engine.dispose()
 
     def test_save_api_and_duplicate_prevention_with_real_snapshot(self) -> None:
-        """全件保存、一覧API、同一データ再投入を実データ規模で検証すること"""
+        """全件保存と再投入の確定後に件数・取得日時を照合し、一覧APIと保存SQL回数も検証すること"""
 
         timings: dict[str, float] = {}
+        expected_count = self.snapshot.fetched_count
+        total_pages = (expected_count + _DEFAULT_PAGE_SIZE - 1) // _DEFAULT_PAGE_SIZE
+        last_page_start = (total_pages - 1) * _DEFAULT_PAGE_SIZE
 
         with Session(self.engine) as session:
             self.assertEqual(_row_count(session), 0)
             seed_fixed_categories(session, load_fixed_category_seed())
             _commit_without_exposing_snapshot(session, phase="固定カテゴリ準備")
+            initial_before = _row_count(session)
+            self.assertEqual(initial_before, 0)
             started_at = perf_counter()
             with count_save_sql_statements(self.engine) as initial_sql_counts:
                 first_save_result = _save_without_exposing_snapshot(
@@ -84,22 +84,17 @@ class RealSnapshotPostgreSQLIntegrationTest(unittest.TestCase):
             _commit_without_exposing_snapshot(session, phase="初回投入")
             timings["initial_save"] = perf_counter() - started_at
 
-            self.assertEqual(first_save_result.saved_count, 34_421)
+            self.assertEqual(first_save_result.saved_count, expected_count)
             self.assertEqual(first_save_result.skipped_count, 0)
             _assert_source_url_order(
                 initial_saved_source_urls,
                 [release.url for release in self.snapshot.releases],
                 context="初回保存結果",
             )
-            self.assertEqual(_row_count(session), 34_421)
-            mismatched_fetched_at_count = session.scalar(
-                text(
-                    "select count(*) from press_releases "
-                    "where fetched_at != :expected_fetched_at"
-                ),
-                {"expected_fetched_at": self.snapshot.fetched_at},
-            )
-            self.assertEqual(mismatched_fetched_at_count, 0)
+            initial_after = _row_count(session)
+            self.assertEqual(initial_after, expected_count)
+            initial_mismatches = _fetched_at_mismatches(session, self.snapshot.fetched_at)
+            self.assertEqual(initial_mismatches, 0)
 
         ordered_releases = tuple(
             release
@@ -144,25 +139,25 @@ class RealSnapshotPostgreSQLIntegrationTest(unittest.TestCase):
                 {
                     "page": 1,
                     "page_size": _DEFAULT_PAGE_SIZE,
-                    "total_items": 34_421,
-                    "total_pages": _EXPECTED_TOTAL_PAGES,
+                    "total_items": expected_count,
+                    "total_pages": total_pages,
                 },
             )
             _assert_item_count(
                 first_page_payload["items"],
-                50,
+                _DEFAULT_PAGE_SIZE,
                 context="先頭ページ",
             )
             _assert_source_url_order(
                 [item["source_url"] for item in first_page_payload["items"]],
-                [release.url for release in ordered_releases[:50]],
+                [release.url for release in ordered_releases[:_DEFAULT_PAGE_SIZE]],
                 context="先頭ページ",
             )
 
             last_page, timings["last_page"] = _timed_get(
                 client,
                 "/press-releases",
-                params={"page": _LAST_PAGE},
+                params={"page": total_pages},
                 context="最終ページ取得",
             )
             self.assertEqual(last_page.status_code, 200)
@@ -170,27 +165,27 @@ class RealSnapshotPostgreSQLIntegrationTest(unittest.TestCase):
             self.assertEqual(
                 last_page_payload["pagination"],
                 {
-                    "page": _LAST_PAGE,
+                    "page": total_pages,
                     "page_size": _DEFAULT_PAGE_SIZE,
-                    "total_items": 34_421,
-                    "total_pages": _EXPECTED_TOTAL_PAGES,
+                    "total_items": expected_count,
+                    "total_pages": total_pages,
                 },
             )
             _assert_item_count(
                 last_page_payload["items"],
-                21,
+                expected_count - last_page_start,
                 context="最終ページ",
             )
             _assert_source_url_order(
                 [item["source_url"] for item in last_page_payload["items"]],
-                [release.url for release in ordered_releases[34_400:]],
+                [release.url for release in ordered_releases[last_page_start:]],
                 context="最終ページ",
             )
 
             after_last_page, _ = _timed_get(
                 client,
                 "/press-releases",
-                params={"page": _PAGE_AFTER_LAST},
+                params={"page": total_pages + 1},
                 context="最終ページ超過取得",
             )
             self.assertEqual(after_last_page.status_code, 200)
@@ -198,10 +193,10 @@ class RealSnapshotPostgreSQLIntegrationTest(unittest.TestCase):
             self.assertEqual(
                 after_last_page_payload["pagination"],
                 {
-                    "page": _PAGE_AFTER_LAST,
+                    "page": total_pages + 1,
                     "page_size": _DEFAULT_PAGE_SIZE,
-                    "total_items": 34_421,
-                    "total_pages": _EXPECTED_TOTAL_PAGES,
+                    "total_items": expected_count,
+                    "total_pages": total_pages,
                 },
             )
             _assert_item_count(
@@ -229,11 +224,13 @@ class RealSnapshotPostgreSQLIntegrationTest(unittest.TestCase):
             )
             _assert_source_url_order(
                 [item["source_url"] for item in search_payload["items"]],
-                [release.url for release in matching_releases[:50]],
+                [release.url for release in matching_releases[:_DEFAULT_PAGE_SIZE]],
                 context="タイトル検索",
             )
 
         with Session(self.engine) as session:
+            duplicate_before = _row_count(session)
+            self.assertEqual(duplicate_before, expected_count)
             started_at = perf_counter()
             with count_save_sql_statements(self.engine) as duplicate_sql_counts:
                 second_save_result = _save_without_exposing_snapshot(
@@ -246,16 +243,33 @@ class RealSnapshotPostgreSQLIntegrationTest(unittest.TestCase):
             timings["duplicate_save"] = perf_counter() - started_at
 
             self.assertEqual(second_save_result.saved_count, 0)
-            self.assertEqual(second_save_result.skipped_count, 34_421)
-            self.assertEqual(_row_count(session), 34_421)
+            self.assertEqual(second_save_result.skipped_count, expected_count)
+            duplicate_after = _row_count(session)
+            self.assertEqual(duplicate_after, expected_count)
+            duplicate_mismatches = _fetched_at_mismatches(session, self.snapshot.fetched_at)
+            self.assertEqual(duplicate_mismatches, 0)
+
+        self.assertEqual(initial_sql_counts.select, 2)
+        self.assertEqual(initial_sql_counts.press_release_insert, 35)
+        self.assertEqual(initial_sql_counts.insert, 35 + initial_sql_counts.classification_insert)
+        self.assertEqual(duplicate_sql_counts.select, 0)
+        self.assertEqual(duplicate_sql_counts.insert, 35)
+        self.assertEqual(duplicate_sql_counts.classification_insert, 0)
 
         print(
             json.dumps(
                 {
                     "fetched_count": self.snapshot.fetched_count,
+                    "initial_before_count": initial_before,
                     "initial_saved_count": first_save_result.saved_count,
+                    "initial_skipped_count": first_save_result.skipped_count,
+                    "initial_after_count": initial_after,
+                    "initial_fetched_at_mismatches": initial_mismatches,
+                    "duplicate_before_count": duplicate_before,
+                    "duplicate_saved_count": second_save_result.saved_count,
                     "duplicate_skipped_count": second_save_result.skipped_count,
-                    "database_total_count": 34_421,
+                    "database_total_count": duplicate_after,
+                    "duplicate_fetched_at_mismatches": duplicate_mismatches,
                     "sql_statement_counts": {
                         "initial": initial_sql_counts.to_json_dict(),
                         "duplicate": duplicate_sql_counts.to_json_dict(),
@@ -273,16 +287,35 @@ class RealSnapshotPostgreSQLIntegrationTest(unittest.TestCase):
             flush=True,
         )
 
-        self.assertEqual(initial_sql_counts.select, 2)
-        self.assertEqual(initial_sql_counts.press_release_insert, 35)
-        self.assertEqual(initial_sql_counts.insert, 35 + initial_sql_counts.classification_insert)
-        self.assertEqual(duplicate_sql_counts.select, 0)
-        self.assertEqual(duplicate_sql_counts.insert, 35)
-        self.assertEqual(duplicate_sql_counts.classification_insert, 0)
-
 
 def _row_count(session: Session) -> int:
-    return int(session.scalar(text("select count(*) from press_releases")) or 0)
+    """保存区間の外で記事の総件数を取得
+
+    Args:
+        session: テスト専用DBのセッション
+
+    Returns:
+        照会時点の記事件数
+    """
+
+    return session.execute(text("select count(*) from press_releases")).scalar_one()
+
+
+def _fetched_at_mismatches(session: Session, expected: datetime) -> int:
+    """保存確定後に取得完了日時が異なる記事を集計
+
+    Args:
+        session: テスト専用DBのセッション
+        expected: 原本に対応する取得完了日時
+
+    Returns:
+        取得完了日時の不一致件数
+    """
+
+    return session.execute(
+        text("select count(*) from press_releases where fetched_at != :expected"),
+        {"expected": expected},
+    ).scalar_one()
 
 
 def _save_without_exposing_snapshot(
