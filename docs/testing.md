@@ -236,8 +236,8 @@ PR #102の各jobがcheckoutしたマージ結果は`81dc6b8a0f0c6127df3de212e952
 DB統合テストは既存のAPI unittestと別ディレクトリ、別コマンドで実行します。
 
 リポジトリルートで[ローカルDocker接続先](local-development.md#ローカルdocker接続先)を確認し、確認したcontextを `PW_DOCKER_CONTEXT` に設定します。
-停止中も含め、専用projectの既存コンテナが表示されたら実行を止めます。
-ポート55432に別の処理がある場合も停止します。
+停止中も含め、専用projectの既存コンテナやネットワークが表示されたら、削除せずに実行を止めます。
+ポート55432に別の処理がある場合や、回収まで専用projectを単独で使えない場合も停止します。
 このrunnerは専用projectでコンテナを再作成し、異常終了時にも回収処理を行います。
 
 ```bash
@@ -246,22 +246,27 @@ pw_check_docker && env -u DOCKER_HOST docker --context "${PW_DOCKER_CONTEXT:?}" 
 ```
 
 同じシェルで次を実行します。
-通常のDB統合テストと初回JSON検証の両方で `pw_integration` を使い、子プロセスの起動・回収まで同じcontextへ固定します。
+通常のDB統合テストでは `pw_integration` で子プロセスの起動・回収まで同じcontextへ固定します。
+実データを扱う場合は[専用runnerの隔離手順](#完成済み実データスナップショットを検証する)を使います。
 
 ```bash
 pw_integration() (
   pw_check_docker || exit 1
   existing=$(env -u DOCKER_HOST docker --context "$PW_DOCKER_CONTEXT" ps -aq \
     --filter label=com.docker.compose.project=press-watch-postgresql-integration) || exit 1
-  if [ -n "$existing" ]; then
-    printf 'テスト専用projectの既存コンテナがあります。\n' >&2
+  networks=$(env -u DOCKER_HOST docker --context "$PW_DOCKER_CONTEXT" network ls -q \
+    --filter label=com.docker.compose.project=press-watch-postgresql-integration) || exit 1
+  if [ -n "$existing$networks" ]; then
+    printf 'テスト専用projectの既存コンテナまたはネットワークがあります。\n' >&2
     exit 1
   fi
   cd apps/api || exit 1
   env -u DATABASE_URL \
+    -u PRESSWATCH_DB_CA_CERT \
     -u PRESSWATCH_TEST_DATABASE_URL \
     -u PRESSWATCH_TEST_POSTGRES_PASSWORD \
     -u PRESSWATCH_REAL_SNAPSHOT_PATH \
+    -u PRESSWATCH_SNAPSHOT_20261222_SHA256 \
     -u DOCKER_HOST \
     DOCKER_CONTEXT="${PW_DOCKER_CONTEXT:?}" PYTHONPATH=src \
     uv run --locked --no-env-file python -m "$@"
@@ -326,22 +331,63 @@ SQL本文やパラメーターは記録せず、操作種別と回数だけを�
 
 ### 完成済み実データスナップショットを検証する
 
-Issue #70で確定した環境省報道発表34,421件のJSONスナップショットは、専用runnerから同じテスト専用PostgreSQL 17へ投入できます。
-このrunnerの対象は件数・SHA-256・共通の取得日時を固定した初回取得JSONです。
+環境省報道発表の全月取得JSONを、専用runnerからテスト専用PostgreSQL 17へ投入します。
+パスだけを指定すると[初回取得の34,421件](data-operations.md#永続開発dbで実データを確認する)、`--snapshot-2026-12-22` を付けると[2026年12月22日取得の34,797件](scraping-env-go-jp.md#phase-8の全月取得結果)を検証します。
 [公開前の本番記事スナップショット](deployment.md#バックアップと公開前の復元確認)は別の手順で照合します。
-スナップショットはGit管理外のローカルファイルとして用意します。
-通常のDB統合テストと同じDocker接続先・既存コンテナ・ポートの事前確認を行います。
+
+1. Git管理外の原本と保全記録を読み取り専用で扱い、引き継いだ件数・SHA-256・その原本の巡回が初めて完了した日時を照合します。
+   2026年12月22日の巡回は再開後に初めて完了し、その後JSONを再生成していません。
+   投入日時やファイル更新日時は使わず、不一致時は期待値を変更せずに停止します。
+2. [APIの隔離手順](#既存テストでの確認)に沿って、APIのソース、`integration_tests`、`request_rate_limit_test_support.py`、migration、設定、lockfileと `infra/compose.test.yml` を同じ相対位置に用意します。
+   依存関係の準備（`uv sync --locked`）から空の環境を使い、一時HOME・一時領域・必要なPATH・`PYTHONPATH=src` を設定します。
+   外部のDB設定、`PRESSWATCH_DB_CA_CERT`、既存のテスト用設定や `PG*` を引き継ぎません。
+3. [Docker CLIの隔離例](production-docker.md#合成データによる検証手順)のうち、専用の `DOCKER_CONFIG`、Composeプラグイン、認証ヘルパーを含まないPATH、既知のローカルUnix socketへの固定を使います。
+   runnerが `docker` を起動できるよう、一時binにDocker CLIへのリンクを置きます。
+   一時HOMEに切り替える前に確認したsocketの絶対パスを使い、最初の確認から回収まで同じ `DOCKER_HOST` を維持します。
+   `DOCKER_HOST` を解除する `pw_integration` は通しません。
+4. 同じ隔離環境で次の関数を定義し、起動直前にコンテナ（停止中を含む）とネットワークをComposeのプロジェクトラベルと名前で別々に確認します。
+   確認に失敗した場合や、どちらかの条件に一致する資源がある場合は、既存資源を削除せずに停止します。
+   ポート55432の競合、並行利用、接続先の不確実性がある場合も開始しません。
+
+   ```bash
+   pw_check_snapshot_project() (
+     project=press-watch-postgresql-integration
+     for filter in "label=com.docker.compose.project=$project" "name=$project"; do
+       containers=$(docker ps -aq --filter "$filter") || exit 1
+       networks=$(docker network ls -q --filter "$filter") || exit 1
+       if [ -n "$containers$networks" ]; then
+         printf 'テスト専用projectの既存コンテナまたはネットワークがあります。\n' >&2
+         exit 1
+       fi
+     done
+   )
+   ```
+
+5. 隔離コピーの `apps/api` で、検証する原本の絶対パスを `snapshot_path` に指定し、次のどちらか一方を実行します。
+   `--snapshot-2026-12-22` を指定するときだけ、照合済みの保全記録のSHA-256を `PRESSWATCH_SNAPSHOT_20261222_SHA256` に設定して子プロセスへ渡します。
+   入力ファイルから計算した値を期待値にせず、原本・保全記録・保存先・接続情報をログやGitに残しません。
+
+初回取得（Issue #70）
 
 ```bash
-pw_integration integration_tests.run_real_snapshot /absolute/path/to/env_press_all.json
+pw_check_snapshot_project && .venv/bin/python -B -m integration_tests.run_real_snapshot "${snapshot_path:?}"
 ```
 
-runnerはComposeを起動する前に、ファイル、JSON構造、件数、各項目の型、保存DTO、詳細ページURLの重複、SHA-256、取得完了時刻を検証します。
-入力検証後は、空DBへの初回保存、全行の取得時刻、一覧APIの先頭・最終・超過ページ、タイトル検索、同じスナップショットの再投入を確認し、件数と所要時間だけを出力します。
-入力検証、DB操作、API取得の失敗時も、スナップショット本文、接続文字列、認証情報をエラーへ出力しません。
+2026年12月22日取得（34,797件）
 
-接続先、schema、許可テーブルは通常のDB統合テストと同じ安全条件で検証します。
-成功時と失敗時のどちらでもテスト専用Compose projectを停止し、tmpfs上のテストデータ、専用コンテナ、networkを削除します。
+```bash
+pw_check_snapshot_project && .venv/bin/python -B -m integration_tests.run_real_snapshot --snapshot-2026-12-22 "${snapshot_path:?}"
+```
+
+runnerはCompose起動前にSHA-256、JSON構造、件数、各項目の型、保存DTO、詳細ページURLの重複、取得完了日時の形式を検証します。
+通常のDB統合テスト一式も実行し、実データテストでは原本を同じ条件で再検証してから専用DBを初期化します。
+初回保存をcommitし、一覧・検索の確認後、同じDBの別Sessionで同じデータを再投入します。
+両方のcommit後にDB記事件数と全行の取得日時を検査し、これらの照会は保存時のSQL回数に含めません。
+
+実データテストの集計出力がなければ、通常CIと同様にこのテストがskipされた可能性があるため合格にしません。
+集計出力と期待件数を照合し、テスト一式の成功とrunnerの終了コード0を確認します。
+先行テストの失敗後も後続のテストが再度安全確認を行ってDBを初期化する場合があるため、失敗時は実行済みの範囲を確認します。
+成否にかかわらず、runnerの回収処理後に専用コンテナ・ネットワークの残存とポート解放を確認し、原本のSHA-256を再照合します。
 
 ## Webのテストと検証
 
