@@ -9,6 +9,19 @@
 全体の起動にはDockerとDocker Composeを使用します。
 ホストでWebを起動する場合はNode.jsとpnpm、APIとscraperには各プロジェクトの指定に合うPythonとuvを用意します。
 
+### ホストでの依存取得と実サイトへの接続
+
+依存を取得する前に、実行するシェルで`uv --version`を確認します。
+Dockerfileと隔離検証では、[認証局証明書](https://github.com/astral-sh/uv/security/advisories/GHSA-hq85-5cpj-mr62)と[ZIPの検証](https://github.com/astral-sh/uv/security/advisories/GHSA-vjvj-3m3f-fgmm)の両方を修正したuv 0.13.11を使用しています。
+ホストのuvが未修正、または修正の有無が不明な場合は、そのまま依存を取得せず、修正版を用意した隔離環境を使います。
+uvがOSや外部の証明書を使用する場合は、その信頼対象も確認し、確認できない場合は検証済みの隔離環境を使用します。
+
+実サイトからの取得を開始・再開する前には、scraperを実行するPythonの[証明書の参照先](https://docs.python.org/3.14/library/ssl.html#ssl.get_default_verify_paths)も確認します。
+DockerのuvやAPIのcertifiを更新しても、ホストのscraperが使うPython標準の信頼ストアは変わりません。
+実行時と同じ環境で`ssl.get_default_verify_paths()`を使い、`SSL_CERT_FILE`・`SSL_CERT_DIR`による指定を含め、有効なCAファイルと証明書ディレクトリを調べます。
+[読み込み済みのCA一覧](https://docs.python.org/3.14/library/ssl.html#ssl.SSLContext.get_ca_certs)には、ディレクトリ内の未使用の証明書が表示されないことがあります。
+`emSign ECC Root CA - G3`を信頼している場合や、信頼対象から外れていることを確認できない場合は、実サイトへの接続を見合わせます。
+
 ## Web用のNode.jsとpnpm
 
 Node.jsとpnpmの指定はルートの[package.json](../package.json)で確認します。

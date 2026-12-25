@@ -107,6 +107,7 @@ press-watch/
 
 リポジトリルートから次を実行すると、テスト用HTMLを解析してJSONを表示します。
 このコマンドは環境省サイトへのアクセスやDB保存を行いません。
+`uv sync`で依存を取得する前に[ホストのuvの確認手順](docs/local-development.md#ホストでの依存取得と実サイトへの接続)を参照してください。
 
 ```bash
 cd packages/scraper
