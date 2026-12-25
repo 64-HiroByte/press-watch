@@ -67,7 +67,8 @@
 - Next.js 16系の最新を採用する
 - セキュリティ修正を含む更新は適宜取り込む
 
-Next.jsの指定は`^16.4.5`で、lockfileは本体・`@next/env`・各環境向けSWCを[セキュリティ修正版16.4.5](https://github.com/vercel/next.js/releases/tag/v16.4.5)に揃える。
+Next.jsの指定は`^16.5.2`で、lockfileは本体・`@next/env`・各環境向けSWCを[セキュリティ修正版16.5.2](https://nextjs.org/blog/december-2026-security-release)に揃える。
+Next.jsの間接依存のsharpは0.35.6に解決し、`allowBuilds`でこの版のビルドスクリプトを無効にする。
 React / React DOMの解決版は19.3.1である。
 セキュリティ更新時は、Next.js同梱のRSCとReactの直接依存を分けて修正の適用状況を確認する。
 
