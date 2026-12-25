@@ -411,6 +411,34 @@ API単体テストは316件成功・Linux専用11件skip、scraperは177件成�
 実DBでの検証を終えた後、原本を指定するオプションと環境変数の名前に取得日を使うよう変更しました。
 変更後は関連単体テスト22件とCLIの動作を確認し、実DBへの投入・再投入は再実行していません。
 
+## Phase 8のセキュリティ更新の検証
+
+2026年12月25日、`c431b16`に依存更新を加えた候補を[隔離環境](#隔離検証の準備と実行経路)で検証しました。
+対象版と更新を見送った理由は[配置手順](deployment.md#2026年12月25日の公開候補の判断)を参照してください。
+
+| 対象 | 確認結果 |
+| --- | --- |
+| Web | Node.js 24.24.0、pnpm 12.8.1でグローバル仮想ストアを無効にし、更新した51配布物の公開後24時間経過とnpmのintegrityを照合。frozen install、型生成・型チェック、lint、format確認、本番ビルド、模擬APIを使うPlaywright 198件が成功 |
+| API・scraper | macOS arm64、Python 3.14.3、uv 0.13.11で両lockfileから再現。API 327件とscraper 178件のうちmacOSでスキップした11件と1件はLinuxコンテナで実行し、全件成功 |
+| PostgreSQL 17 | 専用の一時DBで統合テスト72件が成功。実データスナップショットの1件は対象外 |
+| 本番用イメージ | Linux arm64でWeb・API・job・scheduled-jobをビルド。非rootでの起動、standaloneのsharp 0.35.6によるPNG生成を確認 |
+| 定期取得 | `scheduled-job`は通信なしの`--prepare-only`で終了コード0。外部通信を遮断した新規`job`では空のキャッシュから`uv run --locked`でscraperを起動し、合成HTMLで初回62件保存、再投入62件スキップを確認 |
+| WebとAPIの接続 | [合成データの7ページ](production-docker.md#docker内のhttp照合)で記事の件数とタイトルを照合。未設定・匿名・Basic認証に戻した各状態でJS・CSSと第三者表示を確認。APIの422、429と待機後の200を確認 |
+
+HTTPで直接照合する場合は、Webが生成する順序で検索条件を指定します。
+例えば`?q=土壌&categories=air`の順にします。
+順序が異なると、ブラウザーでURLが正規化されるまで初回HTMLには一覧が含まれません。
+この結果には本番配置、実サイトの巡回、今回の差分に対するGitHub Actionsの実行は含みません。
+
+### Pythonの信頼ストアの追加確認
+
+2026年12月26日、前日と同じLinux arm64のAPI（イメージID先頭 `0f8830ca50e8`）と`scheduled-job`（`f67dbe307b0f`）を再構成し、通信を遮断して確認しました。
+APIとscraperの各Python 3.14.10で`ssl.get_default_verify_paths()`を調べ、CAファイルに加えて[証明書ディレクトリのハッシュ名のファイル](https://docs.openssl.org/3.5/man3/SSL_CTX_load_verify_locations/)も個別に読み込みました。
+どちらの環境でも、CAファイルの148件とディレクトリの148件は証明書の内容が一致し、`emSign ECC Root CA - G3`はありませんでした。
+APIのcertifi 2026.10.18の117件にも対象はありませんでした。
+検証時は`SSL_CERT_FILE`と`SSL_CERT_DIR`の指定はありません。
+この結果は[ホストのPython](local-development.md#ホストでの依存取得と実サイトへの接続)やRailwayの稼働環境には適用できません。
+
 ## Webのテストと検証
 
 ### Phase 7のNode.jsセキュリティ更新
@@ -559,10 +587,10 @@ pnpm build:web
 `next typegen`は型情報を生成し、`typecheck:web`はTypeScriptの型チェック、`build:web`は本番ビルドを実行します。
 TypeScriptは`^7.0.2`、lockfileの解決版は7.0.2で、`tsc`はインストール先のOS・CPUに対応するネイティブバイナリーを使用します。
 optional dependencyに含まれるプラットフォーム用パッケージも必要なため、インストール時にoptional dependencyを一括で省略しません。
-Next.js 16.4.5のビルドも既定のCLI経路で同じプロジェクト内のTypeScriptを使用し、`experimental.useTypeScriptCli`の追加設定は不要です。
+Next.js 16.5.2のビルドも既定のCLI経路で同じプロジェクト内のTypeScriptを使用し、`experimental.useTypeScriptCli`の追加設定は不要です。
 `pnpm --filter @press-watch/web exec tsc --version`でCLIの版を確認できます。
 [Next.jsの型生成手順](https://nextjs.org/docs/app/api-reference/cli/next#next-typegen-options)に従い、`next-env.d.ts`は手動で編集しません。
-Next.js 16.4.5では`root-params.d.ts`への参照も生成されます。
+Next.js 16.5.2では`root-params.d.ts`への参照も生成されます。
 型生成・ビルドでは`.next/types/`、開発起動では`.next/dev/types/`を参照するため、`next-env.d.ts`の自動差分と`tsconfig.json`への必要な変更を確認します。
 型エラーやビルドエラーを無視する設定は追加しません。
 

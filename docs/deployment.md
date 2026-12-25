@@ -733,7 +733,27 @@ Basic認証を外して一般公開する直前に、対象・取得方法・影
 
 配置直前と一般公開前に、使用するNode.js・Next.js・React・Python依存のセキュリティ情報を確認する。
 更新した場合は本番イメージを再ビルドし、依存再現性・回帰確認・配置SHAの照合まで行う。
-固定・解決版は各マニフェストとlockfile、残作業は[Phase 7のタスク](tasks.md#phase-7-定期実行と運用準備)で管理する。
+固定・解決版は各マニフェストとlockfile、残作業は[一般公開前の確認と切り替え](tasks.md#一般公開前の確認と切り替え)で管理する。
+
+### 2026年12月25日の公開候補の判断
+
+- 匿名閲覧では未認証の利用者も一覧やRSCへ到達する。
+  [Next.jsの12月の修正](https://nextjs.org/blog/december-2026-security-release)にはProxyの認可に関わるものがあり、実際の迂回の有無を問わず、同梱RSCを含むNext.jsを16.4.5から16.5.2へ更新した。
+  ReactとReact DOMの直接依存は19.3.1を維持した。
+- 証明書の問題に対し、依存を取得する[uv](https://github.com/astral-sh/uv/security/advisories/GHSA-hq85-5cpj-mr62)を0.11.2から0.13.11へ、APIの[certifi](https://github.com/certifi/python-certifi/security/advisories/GHSA-6q48-6c7w-9gw2)を2026.2.25から2026.10.18へ更新した。
+- [FastAPIの大量パラメーター処理の問題](https://github.com/fastapi/fastapi/security/advisories/GHSA-f56c-v883-vx8r)は0.136.0の一覧APIにも該当する。
+  APIには公開ドメインもTCP Proxyもなく、匿名閲覧でもWebが内部向けに組み立てる条件はカテゴリ20個と検索語・開始日・終了日・ページの最大24個に限られる。
+  0.163.2への更新では既存の`standard`構成に16パッケージが加わるため、今回は現行版を維持した。
+  内部からの直接要求にはリスクが残る。
+  配置直前と公開前に、APIの非公開と転送条件の上限を再確認する。
+
+[隔離検証の結果](testing.md#phase-8のセキュリティ更新の検証)と本番の稼働版を区別する。
+Phase 8を先に`main`へ統合する場合は、Web・APIの[自動配置](https://docs.railway.com/deployments/github-autodeploys)が無効であることを統合前に確認する。
+各サービスの配置直後に、有効な配置ID・ソース・イメージdigestと動作を確認してから次へ進む。
+`fetch-job`の現行配置ではRollbackとRedeployが利用できなかった。
+初回送信時のファイル一覧だけでは現行配置との一致を証明できないため、復旧先と復旧方法が確定するまでジョブの配置は保留する。
+
+### 2026年11月のStarlette更新
 
 2026年11月16日の調査では、Starlette 1.0.0が[公式アドバイザリ](https://github.com/Kludex/starlette/security/advisories)5件の影響範囲に含まれていた。
 限定配置の設計ではAPIは内部向けであり、現行APIは対象のフォーム解析、`HTTPEndpoint`、`StaticFiles`、`request.url`に基づくアクセス制御を使っていない。

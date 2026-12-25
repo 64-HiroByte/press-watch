@@ -8,4 +8,4 @@ pmOnFail: error
 verifyDepsBeforeRun: error
 
 allowBuilds:
-  "sharp@0.35.5": false
+  "sharp@0.35.6": false
