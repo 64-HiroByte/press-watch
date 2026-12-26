@@ -1,4 +1,4 @@
-"""環境省報道発表を手動で取得しDBへ保存するCLI入口"""
+"""環境省の報道発表を取得してDBへ保存する記事取得・保存コマンド"""
 
 import argparse
 from collections.abc import Callable, Collection, Sequence
@@ -75,7 +75,7 @@ class SessionFactory(Protocol):
 
 
 class ParsedArgs(Protocol):
-    """手動取得・保存コマンドで使う引数
+    """記事取得・保存コマンドで使う引数
 
     Attributes:
         url: scraper CLIへ渡す報道発表一覧ページURL
@@ -113,7 +113,7 @@ class ScraperCliRelease:
 
 @dataclass(frozen=True)
 class CollectedPressReleases:
-    """手動取得・保存でDBへ渡す取得結果
+    """記事取得・保存コマンドがDBへ渡す取得結果
 
     Attributes:
         source_url: scraper CLIで指定された取得元URLまたはファイルパス
@@ -140,7 +140,7 @@ class CollectedPressReleases:
 
 @dataclass(frozen=True)
 class FetchAndSaveResult:
-    """手動取得・保存コマンドの実行結果
+    """記事取得・保存コマンドの実行結果
 
     Attributes:
         source_url: 取得対象のURLまたはファイルパス
@@ -162,7 +162,7 @@ class FetchAndSaveResult:
         """stdoutへ出すJSON用の辞書へ変換
 
         Returns:
-            手動取得・保存コマンドの結果として出力するJSON互換の辞書
+            記事取得・保存コマンドの結果として出力するJSON互換の辞書
         """
 
         return {
@@ -189,7 +189,7 @@ def main(
     stdout: object | None = None,
     stderr: object | None = None,
 ) -> int:
-    """手動取得・保存コマンドを実行
+    """記事取得・保存コマンドを実行
 
     Args:
         argv: プログラム名を除くCLI引数
@@ -291,7 +291,7 @@ def main(
 
 
 def _build_parser(diagnostics) -> DiagnosticParser:
-    """手動取得・保存コマンドの引数定義を生成
+    """記事取得・保存コマンドの引数定義を生成
 
     Args:
         diagnostics: 引数エラーの出力先
@@ -362,7 +362,7 @@ def _load_known_release_urls(
 
     Args:
         session_factory: DBセッションを生成する関数
-        args: 手動取得・保存コマンドで受け取ったCLI引数
+        args: 記事取得・保存コマンドで受け取ったCLI引数
 
     Returns:
         scraper 側へ取得済みとして渡す報道発表URL
@@ -390,7 +390,7 @@ def _collect_releases_from_scraper_cli(
     """既存scraper CLIを実行してJSONスナップショットを取得
 
     Args:
-        args: 手動取得・保存コマンドで受け取ったCLI引数
+        args: 記事取得・保存コマンドで受け取ったCLI引数
         stderr: verbose時にscraper CLIの進捗を転送する出力先
         known_release_urls: scraper 側で取得済みとして扱う報道発表URL
 
@@ -507,7 +507,7 @@ def _validate_args(
     parser: DiagnosticParser,
     args: argparse.Namespace,
 ) -> None:
-    """手動取得・保存コマンドの引数組み合わせを検証
+    """記事取得・保存コマンドの引数組み合わせを検証
 
     Args:
         parser: エラー表示に使うCLI parser
@@ -533,7 +533,7 @@ def _uses_archive_crawl(args: ParsedArgs) -> bool:
     """月別アーカイブ巡回を行う引数か判定
 
     Args:
-        args: 手動取得・保存コマンドで受け取ったCLI引数
+        args: 記事取得・保存コマンドで受け取ったCLI引数
 
     Returns:
         scraper CLIで月別アーカイブへ進む場合はTrue
@@ -578,7 +578,7 @@ def _scraper_package_dir() -> Path:
 
 
 def _parse_scraper_snapshot(json_text: str) -> CollectedPressReleases:
-    """scraper CLIのJSONを手動取得・保存用データへ変換
+    """scraper CLIのJSONを記事取得・保存コマンド用のデータへ変換
 
     Args:
         json_text: scraper CLIがstdoutへ出したJSONスナップショット
@@ -631,7 +631,7 @@ def _error_target(args: ParsedArgs) -> str:
     """失敗時stderrに表示する対象を決める
 
     Args:
-        args: 手動取得・保存コマンドで受け取ったCLI引数
+        args: 記事取得・保存コマンドで受け取ったCLI引数
 
     Returns:
         ファイル入力またはURL指定を示す固定の操作名

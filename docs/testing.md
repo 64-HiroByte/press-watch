@@ -13,7 +13,7 @@ PYTHONPATH=src uv run --locked --no-env-file python -m unittest discover -s test
 cd ../..
 ```
 
-`apps/api/tests/`の取得・保存コマンドのテストは、次の責務ごとに分けています。
+`apps/api/tests/`の記事取得・保存コマンドのテストは、次の責務ごとに分けています。
 
 | テストファイル | 確認する内容 |
 | --- | --- |
@@ -236,8 +236,8 @@ PR #102の各jobがcheckoutしたマージ結果は`81dc6b8a0f0c6127df3de212e952
 DB統合テストは既存のAPI unittestと別ディレクトリ、別コマンドで実行します。
 
 リポジトリルートで[ローカルDocker接続先](local-development.md#ローカルdocker接続先)を確認し、確認したcontextを `PW_DOCKER_CONTEXT` に設定します。
-停止中も含め、専用projectの既存コンテナが表示されたら実行を止めます。
-ポート55432に別の処理がある場合も停止します。
+停止中も含め、専用projectの既存コンテナやネットワークが表示されたら、削除せずに実行を止めます。
+ポート55432に別の処理がある場合や、回収まで専用projectを単独で使えない場合も停止します。
 このrunnerは専用projectでコンテナを再作成し、異常終了時にも回収処理を行います。
 
 ```bash
@@ -246,22 +246,27 @@ pw_check_docker && env -u DOCKER_HOST docker --context "${PW_DOCKER_CONTEXT:?}" 
 ```
 
 同じシェルで次を実行します。
-通常のDB統合テストと初回JSON検証の両方で `pw_integration` を使い、子プロセスの起動・回収まで同じcontextへ固定します。
+通常のDB統合テストでは `pw_integration` で子プロセスの起動・回収まで同じcontextへ固定します。
+実データを扱う場合は[専用runnerの隔離手順](#完成済み実データスナップショットを検証する)を使います。
 
 ```bash
 pw_integration() (
   pw_check_docker || exit 1
   existing=$(env -u DOCKER_HOST docker --context "$PW_DOCKER_CONTEXT" ps -aq \
     --filter label=com.docker.compose.project=press-watch-postgresql-integration) || exit 1
-  if [ -n "$existing" ]; then
-    printf 'テスト専用projectの既存コンテナがあります。\n' >&2
+  networks=$(env -u DOCKER_HOST docker --context "$PW_DOCKER_CONTEXT" network ls -q \
+    --filter label=com.docker.compose.project=press-watch-postgresql-integration) || exit 1
+  if [ -n "$existing$networks" ]; then
+    printf 'テスト専用projectの既存コンテナまたはネットワークがあります。\n' >&2
     exit 1
   fi
   cd apps/api || exit 1
   env -u DATABASE_URL \
+    -u PRESSWATCH_DB_CA_CERT \
     -u PRESSWATCH_TEST_DATABASE_URL \
     -u PRESSWATCH_TEST_POSTGRES_PASSWORD \
     -u PRESSWATCH_REAL_SNAPSHOT_PATH \
+    -u PRESSWATCH_SNAPSHOT_20261222_SHA256 \
     -u DOCKER_HOST \
     DOCKER_CONTEXT="${PW_DOCKER_CONTEXT:?}" PYTHONPATH=src \
     uv run --locked --no-env-file python -m "$@"
@@ -326,22 +331,113 @@ SQL本文やパラメーターは記録せず、操作種別と回数だけを�
 
 ### 完成済み実データスナップショットを検証する
 
-Issue #70で確定した環境省報道発表34,421件のJSONスナップショットは、専用runnerから同じテスト専用PostgreSQL 17へ投入できます。
-このrunnerの対象は件数・SHA-256・共通の取得日時を固定した初回取得JSONです。
+環境省報道発表の全月取得JSONを、専用runnerからテスト専用PostgreSQL 17へ投入します。
+パスだけを指定すると[初回取得の34,421件](data-operations.md#永続開発dbで実データを確認する)、`--snapshot-2026-12-22` を付けると[2026年12月22日取得の34,797件](scraping-env-go-jp.md#phase-8の全月取得結果)を検証します。
 [公開前の本番記事スナップショット](deployment.md#バックアップと公開前の復元確認)は別の手順で照合します。
-スナップショットはGit管理外のローカルファイルとして用意します。
-通常のDB統合テストと同じDocker接続先・既存コンテナ・ポートの事前確認を行います。
+
+1. Git管理外の原本と保全記録を読み取り専用で扱い、引き継いだ件数・SHA-256・その原本の巡回が初めて完了した日時を照合します。
+   2026年12月22日の巡回は再開後に初めて完了し、その後JSONを再生成していません。
+   投入日時やファイル更新日時は使わず、不一致時は期待値を変更せずに停止します。
+2. [APIの隔離手順](#既存テストでの確認)に沿って、APIのソース、`integration_tests`、`request_rate_limit_test_support.py`、migration、設定、lockfileと `infra/compose.test.yml` を同じ相対位置に用意します。
+   依存関係の準備（`uv sync --locked`）から空の環境を使い、一時HOME・一時領域・必要なPATH・`PYTHONPATH=src` を設定します。
+   外部のDB設定、`PRESSWATCH_DB_CA_CERT`、既存のテスト用設定や `PG*` を引き継ぎません。
+3. [Docker CLIの隔離例](production-docker.md#合成データによる検証手順)のうち、専用の `DOCKER_CONFIG`、Composeプラグイン、認証ヘルパーを含まないPATH、既知のローカルUnix socketへの固定を使います。
+   runnerが `docker` を起動できるよう、一時binにDocker CLIへのリンクを置きます。
+   一時HOMEに切り替える前に確認したsocketの絶対パスを使い、最初の確認から回収まで同じ `DOCKER_HOST` を維持します。
+   `DOCKER_HOST` を解除する `pw_integration` は通しません。
+4. 同じ隔離環境で次の関数を定義し、起動直前にコンテナ（停止中を含む）とネットワークをComposeのプロジェクトラベルと名前で別々に確認します。
+   確認に失敗した場合や、どちらかの条件に一致する資源がある場合は、既存資源を削除せずに停止します。
+   ポート55432の競合、並行利用、接続先の不確実性がある場合も開始しません。
+
+   ```bash
+   pw_check_snapshot_project() (
+     project=press-watch-postgresql-integration
+     for filter in "label=com.docker.compose.project=$project" "name=$project"; do
+       containers=$(docker ps -aq --filter "$filter") || exit 1
+       networks=$(docker network ls -q --filter "$filter") || exit 1
+       if [ -n "$containers$networks" ]; then
+         printf 'テスト専用projectの既存コンテナまたはネットワークがあります。\n' >&2
+         exit 1
+       fi
+     done
+   )
+   ```
+
+5. 隔離コピーの `apps/api` で、検証する原本の絶対パスを `snapshot_path` に指定し、次のどちらか一方を実行します。
+   `--snapshot-2026-12-22` を指定するときだけ、照合済みの保全記録のSHA-256を `PRESSWATCH_SNAPSHOT_20261222_SHA256` に設定して子プロセスへ渡します。
+   入力ファイルから計算した値を期待値にせず、原本・保全記録・保存先・接続情報をログやGitに残しません。
+
+初回取得（Issue #70）
 
 ```bash
-pw_integration integration_tests.run_real_snapshot /absolute/path/to/env_press_all.json
+pw_check_snapshot_project && .venv/bin/python -B -m integration_tests.run_real_snapshot "${snapshot_path:?}"
 ```
 
-runnerはComposeを起動する前に、ファイル、JSON構造、件数、各項目の型、保存DTO、詳細ページURLの重複、SHA-256、取得完了時刻を検証します。
-入力検証後は、空DBへの初回保存、全行の取得時刻、一覧APIの先頭・最終・超過ページ、タイトル検索、同じスナップショットの再投入を確認し、件数と所要時間だけを出力します。
-入力検証、DB操作、API取得の失敗時も、スナップショット本文、接続文字列、認証情報をエラーへ出力しません。
+2026年12月22日取得（34,797件）
 
-接続先、schema、許可テーブルは通常のDB統合テストと同じ安全条件で検証します。
-成功時と失敗時のどちらでもテスト専用Compose projectを停止し、tmpfs上のテストデータ、専用コンテナ、networkを削除します。
+```bash
+pw_check_snapshot_project && .venv/bin/python -B -m integration_tests.run_real_snapshot --snapshot-2026-12-22 "${snapshot_path:?}"
+```
+
+runnerはCompose起動前にSHA-256、JSON構造、件数、各項目の型、保存DTO、詳細ページURLの重複、取得完了日時の形式を検証します。
+通常のDB統合テスト一式も実行し、実データテストでは原本を同じ条件で再検証してから専用DBを初期化します。
+初回保存をcommitし、一覧・検索の確認後、同じDBの別Sessionで同じデータを再投入します。
+両方のcommit後にDB記事件数と全行の取得日時を検査し、これらの照会は保存時のSQL回数に含めません。
+
+実データテストの集計出力がなければ、通常CIと同様にこのテストがskipされた可能性があるため合格にしません。
+集計出力と期待件数を照合し、テスト一式の成功とrunnerの終了コード0を確認します。
+先行テストの失敗後も後続のテストが再度安全確認を行ってDBを初期化する場合があるため、失敗時は実行済みの範囲を確認します。
+成否にかかわらず、runnerの回収処理後に専用コンテナ・ネットワークの残存とポート解放を確認し、原本のSHA-256を再照合します。
+
+#### Phase 8の隔離DBへの投入と再投入の結果
+
+2026年12月24日、`f66a1e4` に専用runner・実データ統合テスト・runner単体テストの変更を加え、macOS arm64、Python 3.14.3、uv 0.11.2、PostgreSQL 17.10で検証しました。
+初回と再投入のどちらも、全記事の取得日時は `2026-12-22T02:57:21.955441Z` と一致しました。
+
+| 操作 | 投入前 | 新規保存 | スキップ | commit後 | 取得日時の不一致 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 初回投入 | 0 | 34,797 | 0 | 34,797 | 0 |
+| 再投入 | 34,797 | 0 | 34,797 | 34,797 | 0 |
+
+一覧は50件ずつで全696ページ、最終47件、697ページ目は0件でした。
+「気候変動」のタイトル検索は705件で、保存結果と各検査対象ページのURL順も原本から求めた期待値と一致しました。
+保存区間のSELECT・INSERTは初回が2回・70回（記事35回、分類35回）、再投入が0回・35回（分類0回）でした。
+
+実データを含むDB統合テストは73件すべて成功し、runnerは終了コード0でした。
+API単体テストは316件成功・Linux専用11件skip、scraperは177件成功・Linux専用1件skipでした。
+初回原本の選択と子プロセスへの検証条件の引き渡しは模擬テストで確認し、初回原本は再投入していません。
+専用コンテナ・ネットワークの撤去、ポート解放、検証前後の原本のSHA-256一致を確認しました。
+
+実DBでの検証を終えた後、原本を指定するオプションと環境変数の名前に取得日を使うよう変更しました。
+変更後は関連単体テスト22件とCLIの動作を確認し、実DBへの投入・再投入は再実行していません。
+
+## Phase 8のセキュリティ更新の検証
+
+2026年12月25日、`c431b16`に依存更新を加えた候補を[隔離環境](#隔離検証の準備と実行経路)で検証しました。
+対象版と更新を見送った理由は[配置手順](deployment.md#2026年12月25日の公開候補の判断)を参照してください。
+
+| 対象 | 確認結果 |
+| --- | --- |
+| Web | Node.js 24.24.0、pnpm 12.8.1でグローバル仮想ストアを無効にし、更新した51配布物の公開後24時間経過とnpmのintegrityを照合。frozen install、型生成・型チェック、lint、format確認、本番ビルド、模擬APIを使うPlaywright 198件が成功 |
+| API・scraper | macOS arm64、Python 3.14.3、uv 0.13.11で両lockfileから再現。API 327件とscraper 178件のうちmacOSでスキップした11件と1件はLinuxコンテナで実行し、全件成功 |
+| PostgreSQL 17 | 専用の一時DBで統合テスト72件が成功。実データスナップショットの1件は対象外 |
+| 本番用イメージ | Linux arm64でWeb・API・job・scheduled-jobをビルド。非rootでの起動、standaloneのsharp 0.35.6によるPNG生成を確認 |
+| 定期取得 | `scheduled-job`は通信なしの`--prepare-only`で終了コード0。外部通信を遮断した新規`job`では空のキャッシュから`uv run --locked`でscraperを起動し、合成HTMLで初回62件保存、再投入62件スキップを確認 |
+| WebとAPIの接続 | [合成データの7ページ](production-docker.md#docker内のhttp照合)で記事の件数とタイトルを照合。未設定・匿名・Basic認証に戻した各状態でJS・CSSと第三者表示を確認。APIの422、429と待機後の200を確認 |
+
+HTTPで直接照合する場合は、Webが生成する順序で検索条件を指定します。
+例えば`?q=土壌&categories=air`の順にします。
+順序が異なると、ブラウザーでURLが正規化されるまで初回HTMLには一覧が含まれません。
+この結果には本番配置、実サイトの巡回、今回の差分に対するGitHub Actionsの実行は含みません。
+
+### Pythonの信頼ストアの追加確認
+
+2026年12月26日、前日と同じLinux arm64のAPI（イメージID先頭 `0f8830ca50e8`）と`scheduled-job`（`f67dbe307b0f`）を再構成し、通信を遮断して確認しました。
+APIとscraperの各Python 3.14.10で`ssl.get_default_verify_paths()`を調べ、CAファイルに加えて[証明書ディレクトリのハッシュ名のファイル](https://docs.openssl.org/3.5/man3/SSL_CTX_load_verify_locations/)も個別に読み込みました。
+どちらの環境でも、CAファイルの148件とディレクトリの148件は証明書の内容が一致し、`emSign ECC Root CA - G3`はありませんでした。
+APIのcertifi 2026.10.18の117件にも対象はありませんでした。
+検証時は`SSL_CERT_FILE`と`SSL_CERT_DIR`の指定はありません。
+この結果は[ホストのPython](local-development.md#ホストでの依存取得と実サイトへの接続)やRailwayの稼働環境には適用できません。
 
 ## Webのテストと検証
 
@@ -441,7 +537,7 @@ pnpm storeもビルド時の`/root/.local/share/pnpm/store`を使い、コンテ
 
 コンテナ内の合成応答サーバーは`127.0.0.1:3107`、本番Webは`0.0.0.0:3000`で起動し、Webの接続先をその合成応答サーバーに限定します。
 ホストへの公開は`127.0.0.1:3108:3000`だけとし、`http://localhost:3108/`で確認します。
-ローカルの通常画面テストは3105・3106・3107・3110・3111番を使い、ポート占有時は既存サーバーを再利用・終了せず検証を止めます。
+ローカルの通常画面テストでは[使用ポート](#webの画面テスト)を確認し、ポート占有時は既存サーバーを再利用・終了せず検証を止めます。
 検証終了時は今回起動したサーバー・コンテナを終了し、専用イメージとDocker CLI専用設定を含む検証用ディレクトリを削除します。
 Voltaの取得キャッシュはプロジェクトで継続利用し、Dockerの共有キャッシュは一括削除しません。
 
@@ -491,10 +587,10 @@ pnpm build:web
 `next typegen`は型情報を生成し、`typecheck:web`はTypeScriptの型チェック、`build:web`は本番ビルドを実行します。
 TypeScriptは`^7.0.2`、lockfileの解決版は7.0.2で、`tsc`はインストール先のOS・CPUに対応するネイティブバイナリーを使用します。
 optional dependencyに含まれるプラットフォーム用パッケージも必要なため、インストール時にoptional dependencyを一括で省略しません。
-Next.js 16.4.5のビルドも既定のCLI経路で同じプロジェクト内のTypeScriptを使用し、`experimental.useTypeScriptCli`の追加設定は不要です。
+Next.js 16.5.2のビルドも既定のCLI経路で同じプロジェクト内のTypeScriptを使用し、`experimental.useTypeScriptCli`の追加設定は不要です。
 `pnpm --filter @press-watch/web exec tsc --version`でCLIの版を確認できます。
 [Next.jsの型生成手順](https://nextjs.org/docs/app/api-reference/cli/next#next-typegen-options)に従い、`next-env.d.ts`は手動で編集しません。
-Next.js 16.4.5では`root-params.d.ts`への参照も生成されます。
+Next.js 16.5.2では`root-params.d.ts`への参照も生成されます。
 型生成・ビルドでは`.next/types/`、開発起動では`.next/dev/types/`を参照するため、`next-env.d.ts`の自動差分と`tsconfig.json`への必要な変更を確認します。
 型エラーやビルドエラーを無視する設定は追加しません。
 
@@ -573,7 +669,10 @@ TypeScript・TSXのそれぞれで、保存時の整形と未使用変数のlint
 Playwright 1.63.0をWebの開発依存へ置き、Chromium、1280×720、1 worker、リトライ0で実行します。
 `dev-mock`はdevelopmentの通常一覧と既存の取得失敗表示への切替を確認します。
 `production-smoke`はproductionの実API取得を応答制御サーバーへ接続し、一覧・取得状態・入力境界・復旧・要求数と`/mock`・`/ui-foundation`のHTTP 404を確認します。
-`request-rate-limit`は専用の本番テストサーバーで、一覧要求の共有枠、HTTP 429、拒否時のAPI非到達、補充後の復帰を確認します。
+`public-access`はBasic認証情報を送らず、匿名での記事表示・検索・カテゴリ絞り込み・日付指定・ページ送りを確認します。
+両モードでHTML・RSC・先読み・静的ファイルの取得とキャッシュ制御を検査します。
+`request-rate-limit` では限定運用の一覧要求の共有枠、HTTP 429と `Retry-After`、拒否時のAPI非到達、補充後の再取得と記事表示を確認します。
+公開時はWebに有効なBasic認証情報を残した場合（`public-rate-limit`）と設定しない場合（`public-rate-limit-no-credentials`）の両方で、認証情報を送らずに同じ検証を行います。
 対象ファイルと接続先はprojectごとに指定し、Mockの公開ガードを維持します。
 通常カテゴリ操作の画面テストは`tests/e2e/category.spec.ts`を`production-smoke`の明示的な`testMatch`へ登録しています。
 Web URLとAPI送信の分離、旧Webキーの除去、カンマ表記・重複指定・修正フォームの確認は`tests/e2e/url.spec.ts`へ置き、同じprojectで実行します。
@@ -598,24 +697,33 @@ pnpm test:web
 
 `test:web`は現在のソースで本番ビルド済みであることを前提とします。
 Web側の`pnpm test`も同じ専用ブラウザー保存先を使い、取得時は共有キャッシュの旧版を削除する処理を無効にします。
-Playwrightが応答制御サーバーを`127.0.0.1:3107`、開発サーバーを`127.0.0.1:3105`、本番サーバーを`127.0.0.1:3106`で起動します。
-`request-rate-limit`用の本番サーバーは`127.0.0.1:3111`で起動します。
-準備完了は開発Webで`/third-party-notices.txt`、本番Webで`/health`、応答制御サーバーで`/__ready`を確認します。
-本番Webは検証専用のダミー資格情報で起動し、拒否試験では資格情報を送らない要求を使います。
-空の認証設定で503を確認する本番サーバーは`127.0.0.1:3110`で起動します。
-既存サーバーは再利用せず、ポート占有時は失敗させます。
-終了後は3105・3106・3107・3110・3111番に待受プロセスが残っていないことを確認します。
+公開に関係するテストだけを実行する場合は、本番ビルド後に `pnpm test:web --project=public-access --project=public-rate-limit --project=public-rate-limit-no-credentials` を実行します。
+
+Playwright設定で起動元の `PRESSWATCH_WEB_ACCESS_MODE`、`PRESSWATCH_BASIC_AUTH_USER`、`PRESSWATCH_BASIC_AUTH_PASSWORD` を除外し、各サーバーに必要な検証値だけを渡します。
+全サーバーは `127.0.0.1` で起動します。
+
+| ポート | 用途 | 起動判定 |
+| --- | --- | --- |
+| 3105・3107 | 開発Web・応答制御サーバー | 順に `/third-party-notices.txt`・`/__ready` |
+| 3106・3111 | 公開設定未指定の通常操作・`basic` の要求数制限 | `/health` |
+| 3112・3117 | `public` で認証設定なし・不正な設定を保持した閲覧 | ポート待受 |
+| 3114・3118 | `public` の要求数制限（順に有効な認証設定あり・設定なし） | ポート待受 |
+| 3110・3116 | 未指定で空のパスワード・`basic` で認証設定なし | ポート待受 |
+| 3113・3115 | 有効なダミー認証情報と、末尾に空白のある公開設定・空文字の公開設定 | ポート待受 |
+
+公開時や設定不備の `/health` はテスト内で検査し、503でもテストを開始できるようにします。
+ポート占有時は既存サーバーを再利用せず失敗させ、終了後は上記のポートに待受プロセスが残っていないことを確認します。
 
 CIでは`test.only`・`test.describe.only`を`forbidOnly`で拒否します。
 traceは`retain-on-failure`、スクリーンショットは`only-on-failure`とし、出力先はルートの`tmp/playwright/test-results`です。
 MockはAPIを呼びません。
 製品テストでは`tests/support/api-server.mjs`がNext.jsサーバーからの通信を記録し、片側失敗・0件・不正応答・ヘッダー／本文停止・遅延応答・応答前の接続切断を制御します。
-`production-smoke`と`request-rate-limit`の本番テストサーバーは`tests/support/server-clock.cjs`を読み込みます。
+通常操作と要求数制限の本番テストサーバーは`tests/support/server-clock.cjs`を読み込みます。
 日跨ぎの履歴復元テスト中はNext.jsとブラウザーの日時を合わせて変更します。
 Next.jsの時刻は`tmp/playwright/server-clock.json`が存在する間だけ変更し、通信期限に使う時間は進め続け、テスト終了時にファイルを削除します。
-制限の補充に使う時計は日時と別に扱い、`production-smoke`では各テスト前に満杯分だけ進めて、その後は実時間で進めます。
-`request-rate-limit`では各回の開始前に満杯分だけ進めて時刻を固定し、復帰を確認する段階で1件分だけ進めます。
-`pnpm test:web`は専用DBや資格情報を使用せず、実API・DBとの結合確認とは別の検証です。
+制限の補充に使う時計は日時と別に扱い、通常操作では各テスト前に満杯分だけ進めて、その後は実時間で進めます。
+要求数制限の検証では満杯分だけ進めて時刻を固定し、枠を使い切った後、999ミリ秒で拒否、1秒で復帰することを確認します。
+`pnpm test:web`は実サービスの資格情報やDBを使用せず、実API・DBとの結合確認とは別の検証です。
 ブラウザーのリクエスト差し替えだけでServer側の通信を制御できたとは扱いません。
 
 ### 製品一覧の接続先と実API画面テスト
@@ -1200,9 +1308,9 @@ SIGTERM・SIGHUPによる手順用Pythonの終了でも、専用API・DBの停�
 
 本番用イメージの構成と隔離した合成DB検証の手順は[本番用Docker](production-docker.md)を参照してください。
 
-## 定期取得の監督CLIを検証する
+## 定期取得管理コマンドを検証する
 
-既存の取得・分類・保存CLIの外側に`press_watch_api.commands.run_fetch_job`を置く。
+定期取得管理コマンド（`press_watch_api.commands.run_fetch_job`）は、記事取得・保存コマンド（`press_watch_api.commands.fetch_and_save_env_press`）を子プロセスで起動する。
 月別巡回を指定して0ページだった場合は保存前に失敗し、正常な新着0件とファイル入力は許容する。
 
 各コード例はリポジトリルートから開始する。
@@ -1222,20 +1330,20 @@ APIでは、CA証明書を省略できること、空の値を拒否すること
 Docker・隔離DB・必要イメージやツールの取得は承認範囲を確認してから行う。
 実環境の接続・起動・停止再開の条件は[定期取得ジョブの運用](scheduled-fetch.md)を参照する。
 
-監督CLIが取得プロセスとその子プロセスを停止するテストはLinux専用とし、macOSのテスト一覧ではskipする。
+定期取得管理コマンドが取得プロセスとその子プロセスを停止するテストはLinux専用とし、macOSのテスト一覧ではskipする。
 LinuxではSIGTERMを無視する孫プロセスも含めて強制終了・回収を確認する。
 検証済みの依存を備えたLinuxコンテナ上で`test_run_fetch_job.SupervisorTest`を実行する。
 
 CLI診断の回帰テストでは架空の入力値を使います。
 HTTP応答を模擬し、scraperが失敗理由を区別して報告し、入力値や元の例外の詳細を表示しないことを確認します。
 robots.txtの確認に失敗した場合は、対象ページを取得しないことも確認します。
-監督CLIの警告と取得・保存CLIのエラーメッセージが届くことを確認します。
-取得・保存CLIが標準エラー出力に直接書いた内容は表示されないことも確認します。
-ロック保持プロセスの動作を模擬し、標準入出力をすべて閉じた監督CLIでもロックの取得と解放が成功することを確認します。
-取得プロセスが引き継いだ標準エラー出力のパイプを満杯にし、期限になると監督CLIが取得プロセスを停止して回収することを確認します。
-監督CLIのstdoutがない場合は、保存完了のメッセージがstderrに届き、結果JSONが混ざらないことを確認します。
-監督CLIの引数エラーでは、満杯のブロッキングパイプをstderrに指定しても終了コード`1`で終了することを確認します。
-取得・保存CLIからscraperを起動するケースでは、同じ満杯のパイプに進捗を転送できない場合に、結果JSONを出さず終了コード`1`で終了することを確認します。
+定期取得管理コマンドの警告と記事取得・保存コマンドのエラーメッセージが届くことを確認します。
+記事取得・保存コマンドが標準エラー出力に直接書いた内容は表示されないことも確認します。
+ロック保持プロセスの動作を模擬し、標準入出力をすべて閉じた定期取得管理コマンドでもロックの取得と解放が成功することを確認します。
+取得プロセスが引き継いだ標準エラー出力のパイプを満杯にし、期限になると定期取得管理コマンドが取得プロセスを停止して回収することを確認します。
+定期取得管理コマンドのstdoutがない場合は、保存完了のメッセージがstderrに届き、結果JSONが混ざらないことを確認します。
+定期取得管理コマンドの引数エラーでは、満杯のブロッキングパイプをstderrに指定しても終了コード`1`で終了することを確認します。
+記事取得・保存コマンドからscraperを起動するケースでは、同じ満杯のパイプに進捗を転送できない場合に、結果JSONを出さず終了コード`1`で終了することを確認します。
 
 TLS・ロック・最小保存権限・期限のローカル統合検証は、承認後に次を使用する。
 既存の`postgres:17`イメージと、次のコマンドでビルドするローカル検証用jobイメージを使い、ランダム名の一時コンテナとlocalhostの一時ポートを作る。
@@ -1262,6 +1370,191 @@ production_validation_cli build --target scheduled-job -f infra/docker/python.Do
 PYTHONPATH=src uv run --locked --no-env-file python -m integration_tests.run_fetch_job_tls)
 )
 ```
+
+## Phase 8の入力値上限とリクエスト数制限
+
+2026年12月21日、公開候補 `d2e9db0` をmacOS（arm64）で検証しました。
+[一覧API](requirements.md#req-012-一覧取得apiを提供すること)と[検索・絞り込み](requirements.md#req-013-検索絞り込みに対応したapiを提供すること)の入力上限、[Webと内部APIそれぞれの制限](deployment.md#一般公開前の過剰要求対策)が仕様と一致しました。
+内部APIはDB処理をMockにしてFastAPIに直接要求し、Webは本番ビルドを模擬APIに接続しました。
+[前回のDocker検証](production-docker.md#公開候補の匿名閲覧の検証)からの変更は文書のみで、今回はDocker・実DB・Railwayを使用していません。
+
+### 既存テストでの確認
+
+[隔離手順](#隔離検証の準備と実行経路)に従い、秘密ファイル・既存の認証設定や依存を含めず、設定とキャッシュを一時領域に分けます。
+APIは `apps/api` のマニフェスト、lockfile、`src`、`request_rate_limit_test_support.py`、`tests` 内の対象テスト2ファイルと `api_test_constants.py` を使用します。
+空の環境から一時領域内の `HOME` と `UV_CACHE_DIR` を指定し、`UV_NO_CONFIG=1`、`UV_KEYRING_PROVIDER=disabled`、`NETRC=/dev/null` を設定します。
+今回の検証では、インストール済みのPython 3.14.3の実行ファイルを `UV_PYTHON` に絶対パスで指定し、`UV_PYTHON_DOWNLOADS=never` でPythonの自動取得を無効にしました。
+`apps/api` で `uv sync --locked` を実行し、同じ環境設定でコピーのルートから次のコマンドを実行します。
+uv 0.11.2で入力境界9件と要求数制限2件がすべて成功しました。
+
+```bash
+(
+  set -e
+  cd apps/api
+  export PYTHONPATH=src:tests
+  suite=test_press_releases_api.PressReleaseListApiTest
+  uv run --locked --no-env-file python -m unittest -v \
+    "$suite.test_list_accepts_minimum_pagination_parameters" \
+    "$suite.test_list_accepts_maximum_pagination_parameters" \
+    "$suite.test_list_passes_maximum_page_size_to_repository" \
+    "$suite.test_list_rejects_out_of_range_pagination_parameters" \
+    "$suite.test_list_returns_empty_response_without_query_after_last_page" \
+    "$suite.test_list_accepts_maximum_title_query_length" \
+    "$suite.test_list_rejects_title_query_over_maximum_length" \
+    "$suite.test_fixed_category_normalization_preserves_search_and_pagination" \
+    "$suite.test_fixed_category_rejects_invalid_input_before_repository"
+  uv run --locked --no-env-file python -m unittest -v test_request_rate_limit
+)
+```
+
+入力境界の9件は要求数制限を常に許可する処理に差し替えます。
+[実時間の検証](#実時間での入力境界と復帰)と同じ5項目の上限に加え、ページ条件の下限・下限未満、空白除去前の文字数、空要素・重複除去前のカテゴリ指定数を確認しました。
+最終ページを超えても許容範囲内ならHTTP 200と空の `items`、`page=10001` なら422でした。
+
+WebはNode.js 24.24.0、pnpm 12.8.1で[本番ビルドとChromiumの準備](#webの画面テスト)を済ませ、隔離コピーのルートで次を実行します。
+Playwright 1.63.0で `public` のWebに匿名でアクセスし、Basic認証情報を設定しない場合とテスト用の値を残した場合の2件とも成功しました。
+
+```bash
+pnpm test:web --project=public-rate-limit-no-credentials --project=public-rate-limit
+```
+
+要求数制限のテストは時計を固定して枠を使い切り、次の結果を確認しました。
+どちらも枯渇時はHTTP 429と `Retry-After: 1` を返し、`/health` は200でした。
+
+| 対象 | 共有枠と拒否位置 | 時計を進めた結果 |
+| --- | --- | --- |
+| 内部API | 記事一覧とカテゴリ一覧の同時22要求で200が20件、429が2件。拒否時はDBセッション生成なし | 499ミリ秒で429、500ミリ秒で200。開始から120秒後は20件が200、次の1件が429 |
+| Web | 初回HTML・先読み・通常要求で10件。以降の検索を含む拒否時は模擬APIへの要求なし | 999ミリ秒で429、1,000ミリ秒で再読み込みが200。検索条件を維持して記事を表示 |
+
+初回復帰時に通る件数の実測はしていません。
+経過時間に応じて[内部API](../apps/api/src/press_watch_api/request_rate_limit.py)は毎秒2件、[Web](../apps/web/proxy.ts)は毎秒1件を容量まで補充する計算を実装で確認しました。
+
+### 実時間での入力境界と復帰
+
+一時的な確認処理で、時計を差し替えず、他の要求が枠を消費しない新規プロセスを使いました。
+内部APIは[既存テスト](../apps/api/tests/test_request_rate_limit.py)と同じ `ASGITransport` とDB処理のMockを使い、アプリの制限処理と共有枠をそのまま使用します。
+最初の10要求で、他の条件を有効に保ち、次の各行の2通りを順に `GET /press-releases` へ送ります。
+全5項目で期待どおり上限は200、超過は422となり、エラーの対象項目も一致しました。
+
+| 入力 | HTTP 200 | HTTP 422 |
+| --- | --- | --- |
+| `page` | 10,000 | 10,001 |
+| `page_size` | 100 | 101 |
+| `q` | 「水」100文字 | 末尾に空白を1文字追加 |
+| `fixed_category` の指定数 | 同名で `air` を20回 | 空要素を1件追加 |
+| `fixed_category` の各値 | `a` 100文字 | 末尾に空白を1文字追加 |
+
+続けて同じ枠で `GET /fixed-categories` と `GET /press-releases` を交互に送ります。
+422を含めて数え、復帰確認には記事一覧を使います。
+
+WebはPlaywright終了後にポートの解放を確認し、隔離コピーの `apps/web` から次の2プロセスを別々に起動します。
+Basic認証の2変数とテスト用時計の設定は渡さず、各サーバーの起動を確認してから次に進みます。
+
+1. `node tests/support/api-server.mjs` を起動し、10秒以内に `http://127.0.0.1:3107/__ready` が200で `ready: true` を返すことを確認します。
+2. 次のコマンドでWebを起動し、120秒以内に `http://127.0.0.1:3118/health` が200を返すことを確認します。
+
+   ```bash
+   NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 \
+   PRESSWATCH_WEB_ACCESS_MODE=public \
+   PRESSWATCH_API_BASE_URL=http://127.0.0.1:3107 \
+   pnpm start --hostname 127.0.0.1 --port 3118
+   ```
+
+3. 認証ヘッダーなしで `http://127.0.0.1:3118/` を1件ずつ取得し、復帰前後の模擬APIの `/__requests` を比較します。
+
+各経路の検証は起動後30秒以内とし、初回429が下表の範囲より早ければ停止し、上限までに出なければ追加要求せず判定を保留します。
+範囲内で最初の429と `Retry-After: 1` を確認したら、再起動や枠のリセットをせず1.1秒待ち、1回だけ再要求します。
+自然補充で初回429が遅れるため、復帰確認を含めて内部APIは最大25要求、Webは一覧に最大15要求としました。
+
+| 対象 | 初回429の想定範囲 | 実測 | 待機後の実測 |
+| --- | --- | --- | --- |
+| 内部API | 21～24件目 | 開始から14ミリ秒、21件目のカテゴリ一覧で429 | 1,101ミリ秒待機後の22件目が200。同じ制限インスタンスで空の `items` と正しい `pagination` を確認 |
+| Web | 11～14件目 | 開始から104ミリ秒、11件目で429 | 1,101ミリ秒待機後の12件目が200。同じ待受プロセスで合成記事のHTMLを確認し、記事一覧とカテゴリ一覧を再取得 |
+
+起動失敗や検証中断の場合も、今回起動したプロセスだけを停止し、ポートの解放を確認して専用の一時領域を撤去します。
+今回は検証用ポートに待受が残っていないことと、一時領域の削除を確認しました。
+
+## Phase 8での定期取得の成否判定
+
+2026年12月21日、公開候補 `88a560c` をmacOS（arm64）、Python 3.14.3、uv 0.11.2で検証しました。
+取得とDB操作を模擬したところ、**新着を保存した正常終了と、commit後に保存用セッションを閉じたときの異常終了で、同じ結果JSONが出ました。**
+[予定実行で記事を取得したことの確認](scheduled-fetch.md#予定実行で記事を取得したことの確認)や取得処理の異常調査では、[実行結果の判定](scheduled-fetch.md#実行結果の判定)に従います。
+同じ実行のJSON、診断、定期取得管理コマンドの終了理由と終了コードを照合します。
+
+### 既存テストの実行範囲
+
+[API検証と同じ環境変数・認証設定の隔離](#既存テストでの確認)に加え、テストを起動する環境の `TMPDIR` に専用の一時領域を指定します。
+定期取得管理コマンドのテストで `JOB_ENV` を使う子プロセスには `TMPDIR` が引き継がれず、テスト用の合成CAがOS既定の一時領域に作られることがあります。
+このファイルは通常、定期取得管理コマンドの処理が終わると自動で削除されます。
+
+`apps/api` と `packages/scraper` の必要なソース、`pyproject.toml`、`uv.lock` を元の相対パスでコピーし、両方で `uv sync --locked` を実行します。
+準備確認用の `uv` を `PATH` に含め、`apps/api/tests` には下記5モジュールと `api_test_constants.py`、`fetch_cli_subprocess_support.py`、`fetch_job_subprocess_support.py`、`fetch_job_worker_subprocess_support.py`、`scraper_subprocess_support.py` を用意します。
+実際のscraperを起動する進捗出力テストでは子のuvに隔離設定が引き継がれないため、診断テストは4件に絞ります。
+隔離コピーのルートから次のコマンドを実行します。
+
+```bash
+(
+  set -e
+  cd apps/api
+  suite=test_cli_diagnostics.CliDiagnosticBoundaryTest
+  UV_OFFLINE=1 PYTHONPATH=src:tests uv run --locked --no-env-file python -B -m unittest -v \
+    test_run_fetch_job test_fetch_and_save_command test_fetch_and_save_transaction test_job_tls \
+    "$suite.test_argument_diagnostics_do_not_repeat_input" \
+    "$suite.test_missing_stderr_does_not_redirect_parser_diagnostics_to_stdout" \
+    "$suite.test_unwritable_stdout_reports_committed_result_failure" \
+    "$suite.test_unwritable_stdout_does_not_prevent_commit_when_stderr_is_full"
+)
+```
+
+定期取得管理コマンド12件、記事取得・保存コマンド10件、トランザクション20件、TLS設定5件、診断4件の計51件が成功し、Linux専用の `SupervisorTest` 11件はスキップしました。
+既知URLの読取り・保存・commitで同じ `StatementError` を発生させた3件は、いずれもJSONがなく、`database operation failed` と終了コード1を確認しました。
+別のテストではcommit後にJSONも診断も出力できず、終了コード1になることを確認しました。
+このときはテスト用の記録だけでcommitの呼び出しを確認できました。
+準備とDB接続確認は、既存テストと実装から `prepared` と `database_checked` がどちらも取得を開始せずに終了コード0を返すことを確認しました。
+
+### 模擬した月別巡回の実行結果
+
+隔離コピーの `apps/api` で上記と同じ実行環境を使い、一時スクリプトから[模擬ロック付きの `run_supervisor`](../apps/api/tests/fetch_job_subprocess_support.py) に子プロセスの起動引数を渡します。
+今回は `timeout=8`、`grace=1`（秒）を指定しました。
+`run_supervisor` の戻り値をプロセスの終了コードにし、実行ごとにstdoutとstderrを分けて取得します。
+
+1. 子プロセスで [CLIテストの補助コード](../apps/api/tests/fetch_cli_subprocess_support.py) と同様に、`db.get_session_factory` と `_scraper_process.run_scraper_process` を差し替えてから `runpy.run_module` で記事取得・保存コマンドを起動します。
+   月別巡回には `--archive-month-limit 6 --known-release-months 3 --verbose` を指定し、子からの外部接続と追加プロセスの起動を禁止します。
+2. scraperのstdoutには、起点の `source_url`、合成記事2件の `items`、月別URL（末尾 `202611.html`）1件の `fetched_page_urls`、`stop_reason` を含むJSONを返します。
+   通常は `archive_month_links_exhausted` とし、最初の月が全件既知なら記事を空にして `duplicate_release_detected` を指定します。
+   月別0ページのケースでは、scraperの終了コードを0とし、`items` と `fetched_page_urls` を空配列にします。
+3. 読取り用と保存用に別のMockセッションを返します。
+   読取り用の `scalar` は最新公開日、`scalars` は既知URLを1件返します。
+   [重複スキップのテスト](../apps/api/tests/test_fetch_and_save_transaction.py) と同様に分類ルールを固定し、保存用の `scalars` から合成記事の先頭1件を返して保存処理に件数を計算させます。
+   DB異常は保存用の `scalars` または `close` にそれぞれ `StatementError` を設定します。
+
+5件とも期待どおりでした。
+件数は取得・保存・スキップの順で、異常終了の3件では定期取得管理コマンドがすべて `acquisition_failed_save_state_unknown` を報告しました。
+
+| 入力・障害箇所 | 記事取得・保存コマンドの結果JSON | 終了理由または子プロセスの診断 | 定期取得管理コマンドの終了コード |
+| --- | --- | --- | --- |
+| 新着あり | 月別1ページ、2・1・1、`archive_month_links_exhausted` | `completed` | 0 |
+| 最初の月が全件既知 | 月別1ページ、0・0・0、`duplicate_release_detected` | `completed` | 0 |
+| scraperが正常終了し、月別ページ一覧が空 | なし | `archive crawl returned no month pages` | 1 |
+| 保存時に例外 | なし | `database operation failed` | 1 |
+| commit後のcloseで例外 | 新着ありと同じ | `operation=close committed=true` | 1 |
+
+Mockでは月別0ページで保存用セッションを作らず、保存時の例外でrollbackし、commit後のclose失敗ではrollbackしないことを確認しました。
+これらは内部の呼び出し記録です。
+実行結果だけで保存成否が分からない場合は、DB照合まで再実行を保留します。
+検証プロセスが残っていないことを確認し、一時領域を削除しました。
+
+### 過去の実績と今回の確認範囲
+
+2026年11月9日の予定実行は10:30 JST枠が月別1ページで0・0・0、16:30 JST枠が月別2ページで4・4・0となり、両枠とも `completed`、終了コード0でした。
+[12月7日の予定実行](scheduled-fetch.md#hobby移行と期限延長後の取得結果)でも保存件数とDB増加件数が一致しました。
+予定枠の近くに手動・設定適用・由来不明の成功しかない場合は、予定実行の成功に数えません。
+記録がないときは起動遅延や前回実行の残存を調べ、起動後の排他競合による終了3と区別します。
+
+12月9日の検証対象 `1d6d289` と今回の検証対象 `88a560c` の間で、API・scraper・Python用Dockerfile・合成HTMLに差分はありませんでした。
+そのため、[定期取得管理コマンドの検証](#定期取得管理コマンドを検証する)のうち進捗出力、Linuxでの時間切れ（124）とSIGTERM（143）、隔離PostgreSQLでの排他競合・commit前後の中断は過去の結果を利用しました。
+SIGINT（130）は[定期取得管理コマンド](../apps/api/src/press_watch_api/commands/run_fetch_job.py)の実装で確認しました。
+今回は実サイト、Docker、実DB、Railwayを使用していません。
 
 ## 過去のWeb検証
 

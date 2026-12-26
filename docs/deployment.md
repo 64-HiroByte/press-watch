@@ -65,14 +65,32 @@ PressWatchのWeb・API・定期取得はRailway Agentを使わない。
 
 ### 本人向け限定配置の閲覧制限
 
-Web入口をBasic認証で保護し、本番モードではページ・RSC・prefetch・静的ファイルを同じ条件で判定する。
-設定不足は503、未認証・不正な資格情報は認証入力を促すヘッダー付き401で拒否し、拒否時はAPIを呼ばない。
-保護する応答には`Cache-Control: private, no-store`を指定する。
-URLを知らせないことだけを閲覧制限とは扱わない。
+本番Webの公開範囲はサーバーの実行時環境変数 `PRESSWATCH_WEB_ACCESS_MODE` で指定する。
+一般公開の承認までは限定運用を維持する。
 
-`/health`は認証設定が有効なときに固定の生存応答を返す。
-DBの接続確認には、一覧とカテゴリ取得まで通す必要がある。
+| 設定 | 閲覧条件 | 認証なしの `/health` |
+| --- | --- | --- |
+| 未指定または `basic` | Basic認証必須。未認証・不正認証はチャレンジ付き401 | 200 |
+| `public` | 匿名閲覧可。Basic認証情報の設定・検証は不要 | 200 |
+| 空文字・その他の値、または限定運用で認証設定が欠落・不正 | 503 | 503 |
+
+値は完全一致で判定し、大文字や前後の空白は許容しない。
+限定運用では `PRESSWATCH_BASIC_AUTH_USER` と `PRESSWATCH_BASIC_AUTH_PASSWORD` の両方が必要で、空白だけの値やコロンを含むユーザー名は無効とする。
+ページ・RSC・先読み・静的ファイルに同じ閲覧条件を適用し、両モードで応答に `Cache-Control: private, no-store` を指定する。
+拒否時と `/health` ではAPIを呼ばない。
+DBの接続確認には一覧とカテゴリの取得まで通す必要がある。
 Basic認証は将来のユーザー登録機能とは別であり、Supabase Authを採用する場合は認証情報の検証と利用者ごとの所有者確認を設計する。
+
+### 一般公開から限定運用への切り戻し
+
+1. Webの `PRESSWATCH_WEB_ACCESS_MODE` を `basic` に変更するか、変数自体を削除する。
+   有効なBasic認証情報を保持していない場合は、上記の2変数を同時に設定する。
+2. Webを再配置し、`/health` の200を確認する。
+   新しい配置が有効になるまで、従来の公開状態が続く可能性がある。
+3. 外部HTTPS入口で、未認証・不正認証の一覧要求が `WWW-Authenticate` 付き401になることを確認する。
+   RSC・先読み・実在するJSとCSS・告知ファイルも未認証で401になり、応答に `private, no-store` が付くことを確認する。
+4. 正しい認証情報で記事とカテゴリの表示を確認する。
+   503や取得失敗画面は復旧成功と扱わず、匿名閲覧が続く場合は[停止手順](#検証と停止復旧)に従う。
 
 ### 限定配置のDB接続
 
@@ -398,7 +416,7 @@ WebのHTTPステータス・ヘッダーやRSC等の全経路を今回実測し�
 
 | サービス | 配置用の設定 | アプリ用の実行時設定 |
 | --- | --- | --- |
-| Web | `RAILWAY_DOCKERFILE_PATH=infra/docker/web.Dockerfile` | `PRESSWATCH_API_BASE_URL`に内部APIのHTTP URL、`PRESSWATCH_BASIC_AUTH_USER`と`PRESSWATCH_BASIC_AUTH_PASSWORD` |
+| Web | `RAILWAY_DOCKERFILE_PATH=infra/docker/web.Dockerfile` | `PRESSWATCH_API_BASE_URL`に内部APIのHTTP URL、`PRESSWATCH_WEB_ACCESS_MODE`は未指定または`basic`、`PRESSWATCH_BASIC_AUTH_USER`と`PRESSWATCH_BASIC_AUTH_PASSWORD`を設定 |
 | API | `RAILWAY_DOCKERFILE_PATH=infra/docker/python.Dockerfile`、`PORT=8000`、`HOST=0.0.0.0`、外向きIPv6有効、公開ドメイン・TCP Proxyなし | 読取り専用ロールの`DATABASE_URL`、`PRESSWATCH_DB_CA_CERT` |
 
 内部IPv4に対応するRailway環境では、APIの待受は`0.0.0.0`を使う。
@@ -479,7 +497,7 @@ planの終了0と追加・変更・削除ゼロを合格とし、終了2は未�
 差分が残る場合は内容を報告し、実環境を書き換えてゼロに合わせない。
 
 `preserve()`は実環境に同名変数が存在することを保証しない。
-値を表示せず、Webの`PRESSWATCH_API_BASE_URL`・`PRESSWATCH_BASIC_AUTH_USER`・`PRESSWATCH_BASIC_AUTH_PASSWORD`、APIと取得ジョブそれぞれの`DATABASE_URL`・`PRESSWATCH_DB_CA_CERT`のキーが存在することを別に確認する。
+現在の限定運用では値を表示せず、Webの`PRESSWATCH_API_BASE_URL`・`PRESSWATCH_BASIC_AUTH_USER`・`PRESSWATCH_BASIC_AUTH_PASSWORD`、APIと取得ジョブそれぞれの`DATABASE_URL`・`PRESSWATCH_DB_CA_CERT`のキーが存在することを別に確認する。
 欠落があれば未完了とし、この段階で追加・変更しない。
 変更ゼロは秘密値の正しさやサービスの正常動作の保証ではない。
 
@@ -506,7 +524,7 @@ Webと内部APIはそれぞれプロセス内のトークンバケットで要�
 
 | 対象 | 制限する要求 | 容量 | 補充 |
 | --- | --- | ---: | ---: |
-| Web | 本番モードでBasic認証を通過した `/` の要求（検索・ページ移動・RSC・先読みを含む） | 10件 | 毎秒1件 |
+| Web | 本番モードで閲覧を許可した `/` の要求（公開時の匿名閲覧、限定時の認証済み閲覧。検索・ページ移動・RSC・先読みを含む） | 10件 | 毎秒1件 |
 | 内部API | `GET /press-releases` と `GET /fixed-categories` の合計 | 20件 | 毎秒2件 |
 
 Webの静的ファイルと、両サービスの `/health` は制限枠を消費しない。
@@ -704,7 +722,7 @@ Basic認証を外して一般公開する直前に、対象・取得方法・影
    カテゴリ・キーワード定義と、記事URL・カテゴリslugの組で全所属も照合する。
    本番の権限・サービス設定は接続先切替時に別途確認する。
    不一致や未確認があれば公開を保留する。
-   [既存の専用runner](testing.md#完成済み実データスナップショットを検証する)の検証対象は初回取得JSONに限る。
+   [専用runner](testing.md#完成済み実データスナップショットを検証する)は初回と2026年12月22日の全月取得JSONを対象とし、本番記事の復元照合には使用しない。
 3. スナップショット以降の記事は[定期取得の巡回上限と停止条件](scheduled-fetch.md#起動コマンドと取得範囲)を踏まえ、公開元から再取得できる範囲で補う。
    スナップショットに収録されず、公開元から消えた記事や巡回範囲外の記事は復元できないことがある。
 
@@ -715,7 +733,27 @@ Basic認証を外して一般公開する直前に、対象・取得方法・影
 
 配置直前と一般公開前に、使用するNode.js・Next.js・React・Python依存のセキュリティ情報を確認する。
 更新した場合は本番イメージを再ビルドし、依存再現性・回帰確認・配置SHAの照合まで行う。
-固定・解決版は各マニフェストとlockfile、残作業は[Phase 7のタスク](tasks.md#phase-7-定期実行と運用準備)で管理する。
+固定・解決版は各マニフェストとlockfile、残作業は[一般公開前の確認と切り替え](tasks.md#一般公開前の確認と切り替え)で管理する。
+
+### 2026年12月25日の公開候補の判断
+
+- 匿名閲覧では未認証の利用者も一覧やRSCへ到達する。
+  [Next.jsの12月の修正](https://nextjs.org/blog/december-2026-security-release)にはProxyの認可に関わるものがあり、実際の迂回の有無を問わず、同梱RSCを含むNext.jsを16.4.5から16.5.2へ更新した。
+  ReactとReact DOMの直接依存は19.3.1を維持した。
+- 証明書の問題に対し、依存を取得する[uv](https://github.com/astral-sh/uv/security/advisories/GHSA-hq85-5cpj-mr62)を0.11.2から0.13.11へ、APIの[certifi](https://github.com/certifi/python-certifi/security/advisories/GHSA-6q48-6c7w-9gw2)を2026.2.25から2026.10.18へ更新した。
+- [FastAPIの大量パラメーター処理の問題](https://github.com/fastapi/fastapi/security/advisories/GHSA-f56c-v883-vx8r)は0.136.0の一覧APIにも該当する。
+  APIには公開ドメインもTCP Proxyもなく、匿名閲覧でもWebが内部向けに組み立てる条件はカテゴリ20個と検索語・開始日・終了日・ページの最大24個に限られる。
+  0.163.2への更新では既存の`standard`構成に16パッケージが加わるため、今回は現行版を維持した。
+  内部からの直接要求にはリスクが残る。
+  配置直前と公開前に、APIの非公開と転送条件の上限を再確認する。
+
+[隔離検証の結果](testing.md#phase-8のセキュリティ更新の検証)と本番の稼働版を区別する。
+Phase 8を先に`main`へ統合する場合は、Web・APIの[自動配置](https://docs.railway.com/deployments/github-autodeploys)が無効であることを統合前に確認する。
+各サービスの配置直後に、有効な配置ID・ソース・イメージdigestと動作を確認してから次へ進む。
+`fetch-job`の現行配置ではRollbackとRedeployが利用できなかった。
+初回送信時のファイル一覧だけでは現行配置との一致を証明できないため、復旧先と復旧方法が確定するまでジョブの配置は保留する。
+
+### 2026年11月のStarlette更新
 
 2026年11月16日の調査では、Starlette 1.0.0が[公式アドバイザリ](https://github.com/Kludex/starlette/security/advisories)5件の影響範囲に含まれていた。
 限定配置の設計ではAPIは内部向けであり、現行APIは対象のフォーム解析、`HTTPEndpoint`、`StaticFiles`、`request.url`に基づくアクセス制御を使っていない。
@@ -734,9 +772,11 @@ Basic認証を外して一般公開する直前に、対象・取得方法・影
 
 ## 定期取得ジョブ
 
-`fetch-job`はAPIと分離した専用保存用ロールで動かし、同じ監督CLIを手動実行とRailway Cronに使用する。
-実行コマンド、TLS・権限、バックアップ、費用上限、期限管理、結果確認、停止・再開は[定期取得ジョブの運用](scheduled-fetch.md)を参照する。
-Docker構成とローカル検証は[本番用Docker](production-docker.md#定期取得用scheduled-jobターゲット)と[監督CLIの検証](testing.md#定期取得の監督cliを検証する)に記載する。
+`fetch-job`はAPIと分離した専用保存用ロールで動かし、同じ定期取得管理コマンドを手動実行とRailway Cronに使用する。
+Railwayの[標準メール通知への対応](scheduled-fetch.md#異常通知を受けたとき)では、配置の失敗と取得処理の異常終了を区別する。
+[週1回程度の実行履歴確認](scheduled-fetch.md#週1回程度の実行履歴確認)に加え、起動設定の変更後や定期取得の再開後は[最初の予定実行の結果](scheduled-fetch.md#予定実行で記事を取得したことの確認)を確認する。
+実行コマンド、TLS・権限、バックアップ、費用上限、期限管理、停止・再開は[定期取得ジョブの運用](scheduled-fetch.md)を参照する。
+Docker構成とローカル検証は[本番用Docker](production-docker.md#定期取得用scheduled-jobターゲット)と[定期取得管理コマンドの検証](testing.md#定期取得管理コマンドを検証する)に記載する。
 
 初回の手動取得では249件を追加し、既存データ保持・分類・API・Webの正常動作を確認した。
 定期取得の導入時に、両方の予定枠の起動・終了と、新着の保存・Web表示・DB件数の一致を確認した。

@@ -1,4 +1,4 @@
-"""取得・保存CLIで操作ごとに表示するエラーメッセージ"""
+"""記事取得・保存コマンドで操作ごとに表示するエラーメッセージ"""
 
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError, StatementError
 

@@ -1,4 +1,4 @@
-"""SessionのMockを使い、取得・保存CLIのトランザクションと結果出力を検証"""
+"""SessionのMockを使い、記事取得・保存コマンドのトランザクションと結果出力を検証"""
 
 from datetime import date
 import io
@@ -27,7 +27,7 @@ from api_test_constants import (
 
 
 class FetchAndSaveTransactionTest(unittest.TestCase):
-    """取得・保存CLIのSession管理と結果出力のテスト"""
+    """記事取得・保存コマンドのSession管理と結果出力のテスト"""
 
     def setUp(self) -> None:
         """分類ルールを固定し、テスト終了時にpatchを自動復元"""

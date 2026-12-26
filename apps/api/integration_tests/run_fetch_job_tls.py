@@ -1,4 +1,4 @@
-"""一時PostgreSQL17で監督入口のTLS・排他・保存権限・期限を確認"""
+"""一時PostgreSQL17で定期取得管理コマンドのTLS・排他・保存権限・期限を確認"""
 
 import io
 import os

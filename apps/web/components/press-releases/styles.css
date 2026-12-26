@@ -216,6 +216,22 @@ html.dark .release-workbench {
   font-variant-numeric: tabular-nums;
 }
 
+.release-preview .release-attribution {
+  padding: 10px 0 16px;
+  border-bottom: 1px solid var(--border);
+  color: var(--muted-foreground);
+  font-size: 13px;
+  line-height: 1.7;
+}
+
+.release-preview .release-attribution a {
+  display: inline-flex;
+  align-items: center;
+  color: var(--foreground);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
 .release-preview .release-list {
   list-style: none;
   margin: 0;
@@ -224,13 +240,20 @@ html.dark .release-workbench {
 
 .release-preview .release-row {
   display: grid;
-  grid-template-columns: 112px minmax(0, 1fr);
-  gap: 10px 24px;
+  grid-template-columns: 120px minmax(0, 1fr);
+  gap: 10px 16px;
   padding: 20px 0;
   border-bottom: 1px solid var(--border);
 }
 
 .release-preview .release-date {
+  display: flex;
+  grid-row: span 2;
+  flex-wrap: wrap;
+  align-content: start;
+  gap: 4px 12px;
+  min-width: 0;
+  overflow-wrap: anywhere;
   padding-top: 3px;
   font-size: 13px;
   color: var(--muted-foreground);
@@ -254,7 +277,8 @@ html.dark .release-workbench {
   text-underline-offset: 4px;
 }
 
-.release-preview .release-title:focus-visible {
+.release-preview .release-title:focus-visible,
+.release-preview .release-attribution a:focus-visible {
   border-radius: 2px;
   outline: 2px solid var(--ring);
   outline-offset: 4px;
@@ -917,6 +941,10 @@ html.dark .release-display-tooltip {
     gap: 10px;
   }
 
+  .release-preview .release-date {
+    grid-row: auto;
+  }
+
   .release-preview .release-categories {
     grid-column: 1;
     justify-content: start;
@@ -933,6 +961,7 @@ html.dark .release-display-tooltip {
 }
 
 .release-preview[data-text-size="large"] .release-date,
+.release-preview[data-text-size="large"] .release-attribution,
 .release-preview[data-text-size="large"] .release-category {
   font-size: 15px;
 }
@@ -946,6 +975,7 @@ html.dark .release-display-tooltip {
 .release-preview[data-text-size="large"] .release-date-field label,
 .release-preview[data-text-size="large"] .release-search-reset,
 .release-preview[data-text-size="large"] .release-category-action,
+.release-preview[data-text-size="large"] .release-category-help,
 .release-preview[data-text-size="large"] .release-sidebar-brand span {
   font-size: 14px;
 }

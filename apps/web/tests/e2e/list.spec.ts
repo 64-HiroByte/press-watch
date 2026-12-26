@@ -2,6 +2,7 @@ import { expect, test, type Page } from "../support/production-test";
 import { mkdir, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import type { ListData } from "@/lib/press-releases-api";
+import { expectSourceLink, sourceURL } from "../support/source-link";
 
 const control = "http://127.0.0.1:3107";
 const clockFile = resolve("../../tmp/playwright/server-clock.json");
@@ -206,6 +207,7 @@ for (const failed of [false, true]) {
     await page.goto("/");
     await page.getByRole("navigation", { name: "ページ送り" }).getByLabel("次のページへ").click();
     await expect(page.getByText("報道発表を読み込んでいます")).toBeVisible();
+    await expectSourceLink(page);
     await expect(page.getByRole("navigation", { name: "ページ送り" })).toHaveCount(0);
     await expect(page.getByText("1 / 2ページ", { exact: true })).toHaveCount(0);
     const keyword = page.getByLabel("キーワード", { exact: true });
@@ -870,6 +872,7 @@ for (const [label, query, body, message] of [
     await request.post(`${control}/__reset`, { data: { "/press-releases": { body } } });
     await page.goto(`/${query}`);
     await expect(page.getByText(message)).toBeVisible();
+    await expectSourceLink(page);
     await expect(page.getByRole("navigation", { name: "ページ送り" })).toHaveCount(
       label === "範囲内件数差" ? 1 : 0,
     );
@@ -913,6 +916,7 @@ test("同じURLで両APIを再取得し旧表示を隠して下書きを維持�
   const url = page.url();
   await page.getByRole("button", { name: "再取得", exact: true }).click();
   await expect(page.getByText("報道発表を読み込んでいます")).toBeVisible();
+  await expectSourceLink(page);
   await expect(page.getByRole("link", { name: "API由来の報道発表" })).toHaveCount(0);
   await expect(page.getByText("62", { exact: true })).toHaveCount(0);
   await expect(page.getByText("1 / 2ページ")).toHaveCount(0);
@@ -1204,6 +1208,34 @@ test.afterEach(async ({ request }) => {
   expect((await request.post(`${control}/__reset`, { data: {} })).ok()).toBe(true);
 });
 
+test("記事ごとのリンク先を環境省のドメインと外部ホストに区別する", async ({ page, request }) => {
+  const longHost = `${"a".repeat(60)}.example.invalid`;
+  const destinations = [
+    ["env.go.jp", "環境省"],
+    ["www.env.go.jp", "環境省"],
+    ["notenv.go.jp", "notenv.go.jp"],
+    ["env.go.jp.example.invalid", "env.go.jp.example.invalid"],
+    [longHost, longHost],
+  ] as const;
+  const items = destinations.map(([host], index) => ({
+    ...result().items[0]!,
+    title: `合成記事${index}`,
+    source_url: `https://${host}/press/example.html`,
+  }));
+  await request.post(`${control}/__configure`, {
+    data: { "/press-releases": { body: result(items.length, items) } },
+  });
+  await page.goto("/");
+  const rows = page.getByRole("list", { name: "報道発表一覧" }).getByRole("listitem");
+  for (const [index, [, label]] of destinations.entries()) {
+    const row = rows.nth(index);
+    await expect(row.getByText(`リンク先：${label}`, { exact: true })).toBeVisible();
+    const link = row.getByRole("link", { name: items[index]!.title, exact: true });
+    await expect(link).toHaveAttribute("href", items[index]!.source_url);
+    await expect(link).toHaveAccessibleDescription(`リンク先：${label} 別の画面で開く`);
+  }
+});
+
 test.describe("記事リンクと一覧条件の保持", () => {
   const articleURL = "http://127.0.0.1:3107/test-article";
   const articleItem = { ...result().items[0]!, title: "確認用の合成記事", source_url: articleURL };
@@ -1223,6 +1255,27 @@ test.describe("記事リンクと一覧条件の保持", () => {
     await expect(page.getByRole("button", { name: "検索", exact: true })).toBeEnabled();
   });
 
+  test("出典を別画面で開き一覧の条件と下書きを維持する", async ({ page, context }) => {
+    await context.route(sourceURL, (route) =>
+      route.fulfill({ contentType: "text/html", body: "<title>Source</title>" }),
+    );
+    const source = await expectSourceLink(page);
+    await expect(source).toHaveAttribute("target", "_blank");
+    await expect(source).toHaveAttribute("rel", /\bnoopener\b/);
+    await expect(source).toHaveAttribute("rel", /\bnoreferrer\b/);
+    const keyword = page.getByLabel("キーワード", { exact: true });
+    await keyword.fill("未検索の下書き");
+    const popupPromise = page.waitForEvent("popup");
+    await source.click();
+    const popup = await popupPromise;
+    await expect(popup).toHaveURL(sourceURL);
+    expect(await popup.evaluate(() => window.opener)).toBeNull();
+    expect(await popup.evaluate(() => document.referrer)).toBe("");
+    await popup.close();
+    await expect(page).toHaveURL(listURL);
+    await expect(keyword).toHaveValue("未検索の下書き");
+  });
+
   test("記事を安全に別画面で開き一覧の条件と下書きを維持する", async ({ page, request }) => {
     const article = page.getByRole("link", { name: "確認用の合成記事", exact: true });
     await expect(article).toHaveAttribute("target", "_blank");
@@ -1230,7 +1283,7 @@ test.describe("記事リンクと一覧条件の保持", () => {
     await expect(article).toHaveAttribute("rel", /\bnoreferrer\b/);
     await expect(article).not.toHaveAttribute("title");
     await expect(article).toHaveAttribute("aria-describedby", /\S+/);
-    await expect(article).toHaveAccessibleDescription("別の画面で開く");
+    await expect(article).toHaveAccessibleDescription("リンク先：127.0.0.1 別の画面で開く");
     await expect(article.locator(".release-link-icon")).toBeVisible();
     await expect(article.locator(".release-link-icon")).toHaveAttribute("aria-hidden", "true");
     const keyword = page.getByLabel("キーワード", { exact: true });
@@ -1329,9 +1382,15 @@ for (const failed of ["/press-releases", "/fixed-categories", "both"]) {
     );
     await request.post(`${control}/__reset`, { data: scenario });
     await page.goto("/");
-    if (failed !== "/fixed-categories")
+    await expectSourceLink(page);
+    if (failed !== "/fixed-categories") {
       await expect(page.getByText("報道発表を取得できませんでした")).toBeVisible();
-    else await expect(page.getByRole("link", { name: "API由来の報道発表" })).toBeVisible();
+    } else {
+      const article = page.getByRole("link", { name: "API由来の報道発表" });
+      await expect(article).toBeVisible();
+      await expect(page.getByText("リンク先：example.invalid", { exact: true })).toBeVisible();
+      await expect(article).toHaveAccessibleDescription("リンク先：example.invalid 別の画面で開く");
+    }
     if (failed !== "/press-releases")
       await expect(page.getByText("カテゴリ選択肢を取得できませんでした")).toBeVisible();
     else await expect(page.getByText("大気", { exact: true })).toBeVisible();

@@ -42,7 +42,11 @@ export function CategoryFilters({
   // 一括操作はaria-disabledとガードで停止し、フォーカスとEscの標準動作を維持する。
   return (
     <div ref={tooltipContainerRef} className="release-sidebar-categories">
-      <fieldset className="release-category-field" aria-labelledby="release-category-label">
+      <fieldset
+        className="release-category-field"
+        aria-labelledby="release-category-label"
+        aria-describedby="release-category-description"
+      >
         <legend>
           <span id="release-category-label">カテゴリ</span>
           <span className="release-category-actions">
@@ -84,6 +88,9 @@ export function CategoryFilters({
             </DisplayTooltip>
           </span>
         </legend>
+        <p id="release-category-description" className="release-category-help">
+          PressWatch独自の分類です。
+        </p>
         <p id="release-category-select-help" hidden>
           {selectHelp}
         </p>

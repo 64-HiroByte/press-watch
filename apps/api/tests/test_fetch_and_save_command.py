@@ -1,4 +1,4 @@
-"""取得・保存CLIの引数検証、初期化、取得失敗の診断を検証"""
+"""記事取得・保存コマンドの引数検証、初期化、取得失敗の診断を検証"""
 
 from contextlib import redirect_stderr
 import io
@@ -23,7 +23,7 @@ from api_test_constants import (
 
 
 class FetchAndSaveCommandTest(unittest.TestCase):
-    """取得・保存CLIの引数検証・初期化・エラー診断のテスト"""
+    """記事取得・保存コマンドの引数検証・初期化・エラー診断のテスト"""
 
     def setUp(self) -> None:
         """分類ルールを固定し、テスト終了時にpatchを自動復元"""

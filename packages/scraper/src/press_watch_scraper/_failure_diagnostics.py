@@ -8,11 +8,21 @@ from .env_press import (
     InvalidFetchUrlError,
     InvalidPressReleaseUrlError,
     RobotsCheckError,
+    SnapshotAccessError,
+    SnapshotIncompleteBodyError,
+    SnapshotPartialResponseError,
+    SnapshotRedirectError,
+    SnapshotResponseError,
 )
 
 
 _FAILURES = (
     (RobotsCheckError, 'robots check failed'),
+    (SnapshotRedirectError, 'snapshot redirect rejected'),
+    (SnapshotPartialResponseError, 'partial snapshot response'),
+    (SnapshotIncompleteBodyError, 'incomplete snapshot body'),
+    (SnapshotResponseError, 'unexpected snapshot response'),
+    (SnapshotAccessError, 'snapshot access restricted'),
     (InvalidFetchUrlError, 'invalid fetch URL'),
     (InvalidArchiveMonthUrlError, 'invalid archive month URL'),
     (InvalidPressReleaseUrlError, 'invalid press release URL'),

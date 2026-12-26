@@ -37,7 +37,7 @@ SCRAPER_SUPPORT = Path(__file__).with_name('scraper_subprocess_support.py')
 
 
 class FetchAndSaveScraperTest(unittest.TestCase):
-    """取得・保存CLIと子プロセスで動くscraperの連携を検証"""
+    """記事取得・保存コマンドと子プロセスで動くscraperの連携を検証"""
 
     def setUp(self) -> None:
         """分類ルールを固定し、テスト終了時にpatchを自動復元"""

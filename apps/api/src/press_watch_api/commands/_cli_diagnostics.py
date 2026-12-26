@@ -1,4 +1,4 @@
-"""取得・保存CLIと監督CLIで共有する診断先と引数エラー出力"""
+"""記事取得・保存コマンドと定期取得管理コマンドで共有する診断先と引数エラー出力"""
 
 import argparse
 from contextlib import contextmanager
