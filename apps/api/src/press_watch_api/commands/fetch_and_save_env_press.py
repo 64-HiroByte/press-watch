@@ -15,10 +15,8 @@ from sqlalchemy.orm import Session
 
 from press_watch_api.config import DATABASE_URL_ENV
 from press_watch_api.db import get_session_factory
-from press_watch_api.services.press_release_save import (
-    list_known_release_urls_for_crawl,
-    save_press_releases,
-)
+from press_watch_api.services.known_release_urls import list_known_release_urls_for_crawl
+from press_watch_api.services.press_release_save import save_press_releases
 
 from ._cli_diagnostics import DiagnosticParser, process_diagnostics, write_text
 from ._scraper_process import run_scraper_process as _run_scraper_process

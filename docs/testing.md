@@ -27,7 +27,8 @@ cd ../..
 | テストファイル | 確認する内容 |
 | --- | --- |
 | `test_press_release_create.py` | 保存DTOの入力規約、空カテゴリと取得日時の正規化 |
-| `test_press_release_save.py` | 取得結果から保存DTOへの変換、原本保存、重複除外、新規記事の分類、既知URL取得 |
+| `test_press_release_save.py` | 取得結果から保存DTOへの変換、原本保存、重複除外、新規記事の分類 |
+| `test_known_release_urls.py` | 差分取得の対象期間、既知URL、DB照会を省く条件 |
 | `test_press_releases_api.py` | `PressReleaseListApiTest` でHTTP操作、`PressReleaseListOpenApiTest` で依存の差し替えを使わないOpenAPI検証 |
 
 APIとscraperのテストでは、テスト本体を各`tests/test_*.py`、共有する補助コードや子プロセスから実行する補助コードを`tests/*_support.py`に置きます。
@@ -41,12 +42,12 @@ PYTHONPATH=src uv run --locked --no-env-file python -m unittest discover -s test
 cd ../..
 ```
 
-保存DTOと一覧APIのOpenAPI定義だけを個別に確認する場合は、次のように指定します。
+保存DTO、既知URL取得、一覧APIのOpenAPI定義だけを個別に確認する場合は、次のように指定します。
 
 ```bash
 cd apps/api
 PYTHONPATH=src:tests uv run --locked --no-env-file python -m unittest \
-  test_press_release_create test_press_releases_api.PressReleaseListOpenApiTest
+  test_press_release_create test_known_release_urls test_press_releases_api.PressReleaseListOpenApiTest
 cd ../..
 ```
 
