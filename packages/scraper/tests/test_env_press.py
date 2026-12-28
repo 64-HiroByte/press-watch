@@ -3,7 +3,7 @@ from pathlib import Path
 import unittest
 
 from press_watch_scraper._url_validation import _InvalidUrlError
-from press_watch_scraper.env_press import (
+from press_watch_scraper._env_press_html import (
     InvalidArchiveMonthUrlError,
     InvalidPressReleaseUrlError,
     parse_archive_month_links,
@@ -87,6 +87,27 @@ def _read_fixture(name: str) -> str:
 
 class EnvPressParserTest(unittest.TestCase):
     """環境省報道発表HTMLのパース処理のテスト"""
+
+    def test_strict_listing_requires_structure_or_confirmed_empty_notice(self) -> None:
+        """記事だけの断片と説明のない空一覧を拒否し、掲載なしの明示を受け入れること"""
+        for html in (
+            _press_release_block('2026年5月1日発表'),
+            '<section class="p-press-release-list"></section>',
+        ):
+            with self.subTest(html=html), self.assertRaisesRegex(
+                ValueError, '^unconfirmed archive listing$',
+            ):
+                parse_press_releases(html, strict=True)
+        empty = '<section class="p-press-release-list">報道発表はありません。</section>'
+        self.assertEqual(parse_press_releases(empty, strict=True), [])
+
+    def test_strict_archive_requires_month_table(self) -> None:
+        """年月と送信先が対応していても月別表の外のリンクを拒否すること"""
+        link = _archive_month_link('2026年5月').replace('月別リンク', '5月')
+        with self.assertRaisesRegex(InvalidArchiveMonthUrlError, '^unconfirmed archive links$'):
+            parse_archive_month_links(link, strict=True)
+        links = parse_archive_month_links(f'<div class="c-table-month">{link}</div>', strict=True)
+        self.assertEqual([item.url for item in links], [EXPECTED_MONTH_URL])
 
     # 対象要素がないHTMLでは空の結果を返す。
     def test_parse_press_releases_returns_empty_for_empty_html(

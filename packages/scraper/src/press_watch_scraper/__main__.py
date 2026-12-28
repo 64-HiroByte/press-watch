@@ -13,20 +13,22 @@ from ._cli_diagnostics import (
     write_diagnostic,
     write_text,
 )
+from ._env_press_html import (
+    ArchiveMonthLink,
+    PressRelease,
+    parse_archive_month_links,
+    parse_press_releases,
+)
 from ._failure_diagnostics import describe_failure
 from .crawl_state import CrawlState, cleanup_crawl_state
 from .env_press import (
     CHARSET,
     PRESS_INDEX_URL,
-    ArchiveMonthLink,
     CrawlStopReason,
-    PressRelease,
     REQUEST_INTERVAL_SECONDS,
     _RequestRateLimiter,
     crawl_press_releases,
     fetch_press_page_html,
-    parse_archive_month_links,
-    parse_press_releases,
 )
 
 
