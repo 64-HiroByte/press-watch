@@ -523,6 +523,59 @@ READMEと構成図の下書きはPhase 8と並行して進める。
 
 ---
 
+## Phase 10: Pythonの責務分割と保守性改善
+
+READMEと構成図に分割後の構成を反映できるよう、Phase 9の仕上げに先行して進める。
+[責務分割計画](python-refactoring.md)の順序に従い、同じPRにまとめる変更も各リンク先の完了条件と[共通の検証手順](python-refactoring.md#変更単位とprの検証)を満たした単位ごとにチェックする。
+
+### 計画準備
+
+- [x] 責務分割計画を文書化し、6グループ・16変更単位の進捗管理を整備する
+
+### グループ1　URL・診断・巡回状態
+
+- [ ] 1　[scraperのURL検証を独立させる](python-refactoring.md#1-url検証)
+- [ ] 2a　[失敗理由の判定を集約する](python-refactoring.md#2a-失敗理由の判定)
+- [ ] 2b　[巡回状態の保存・読込みを集約する](python-refactoring.md#2b-巡回状態の保存と読込み)
+
+### グループ2　scraper
+
+- [ ] 3　[HTML解析を独立させる](python-refactoring.md#3-html解析)
+- [ ] 4　[HTTP取得と取得準備を独立させる](python-refactoring.md#4-http取得と取得準備)
+- [ ] 5　[CLI引数の検証を独立させる](python-refactoring.md#5-cli引数検証)
+
+### グループ3　APIサービス・DTO
+
+- [ ] 6　[固定カテゴリCSVの読込みと検証を独立させる](python-refactoring.md#6-固定カテゴリcsv)
+- [ ] 7　[保存DTOを独立させる](python-refactoring.md#7-保存dto)
+- [ ] 8　[既知URL取得を独立させる](python-refactoring.md#8-既知url取得)
+
+### グループ4　API取得コマンド
+
+- [ ] 9　[共通取得引数の定義と検証を集約する](python-refactoring.md#9-共通取得引数)
+- [ ] 10　[scraper CLI連携を独立させる](python-refactoring.md#10-scraper-cli連携)
+
+### グループ5　定期取得
+
+- [ ] 11　[DB接続設定を独立させる](python-refactoring.md#11-db接続設定)
+- [ ] 12　[DBロック保持を独立させる](python-refactoring.md#12-dbロック保持)
+- [ ] 13a　[プロセス監督を独立させる](python-refactoring.md#13a-プロセス監督)
+- [ ] 13b　[一時CAの後始末失敗時の二重報告を修正する](python-refactoring.md#13b-二重報告の修正)
+
+### グループ6　実データ検証補助
+
+- [ ] 14　[実データ検証の情報保護用の補助関数を独立させる](python-refactoring.md#14-実データ検証の情報保護)
+
+### 運用見直し・全体確認・統合
+
+- [ ] [グループ1完了時に作業効率を評価する](python-refactoring.md#レビューとグループ1完了時の見直し)
+- [ ] [全体の依存関係・回帰検証・変更範囲を確認する](python-refactoring.md#統合前の確認)
+- [ ] READMEと関連文書を点検し、必要な更新を行う
+- [ ] [最新の `main` と専用Phaseの組み合わせに対するCIの成功を確認する](python-refactoring.md#統合直前のci照合)
+- [ ] [承認後に `main` へ統合し、統合後のCIの成功を確認する](python-refactoring.md#統合後の完了記録)
+
+---
+
 ## MVP後の改善候補
 
 ### デプロイとリリースの改善候補
