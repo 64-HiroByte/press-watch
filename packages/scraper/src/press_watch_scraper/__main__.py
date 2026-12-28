@@ -9,11 +9,11 @@ from time import monotonic, sleep
 from ._cli_diagnostics import (
     DiagnosticParser,
     DiscardStream,
-    describe_failure,
     diagnostic_stream,
     write_diagnostic,
     write_text,
 )
+from ._failure_diagnostics import describe_failure
 from .crawl_state import CrawlState, cleanup_crawl_state
 from .env_press import (
     CHARSET,
