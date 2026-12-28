@@ -20,7 +20,7 @@ from press_watch_api.repositories.press_release import (
     create_press_release,
     list_press_releases,
 )
-from press_watch_api.schemas.press_release import PressReleaseCreate
+from press_watch_api.schemas.press_release_create import PressReleaseCreate
 from press_watch_api.services.press_release_save import save_press_releases
 from press_watch_api.services.fixed_category_csv import load_fixed_category_seed
 from press_watch_api.services.fixed_category_seed import seed_fixed_categories

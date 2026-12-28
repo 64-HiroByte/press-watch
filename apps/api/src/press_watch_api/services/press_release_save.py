@@ -13,7 +13,7 @@ from press_watch_api.repositories.press_release import (
     get_latest_press_release_published_at,
     list_press_release_source_urls_published_from,
 )
-from press_watch_api.schemas.press_release import PressReleaseCreate
+from press_watch_api.schemas.press_release_create import PressReleaseCreate
 from press_watch_api.services import fixed_category_classification as classification
 
 
@@ -54,16 +54,17 @@ def to_press_release_create(
         fetched_at: 環境省ページからデータを取得した日時
 
     Returns:
-        DB新規保存用の報道発表DTO
+        取得元カテゴリと取得日時を正規化した保存用DTO
+
+    Raises:
+        ValidationError: 取得結果や取得日時が保存用DTOの入力規約を満たさない場合
     """
 
     return PressReleaseCreate(
         title=release.title,
         source_url=release.url,
         published_at=release.published_at,
-        source_categories=_source_categories_or_none(
-            release.source_categories,
-        ),
+        source_categories=list(release.source_categories),
         fetched_at=fetched_at or datetime.now(UTC),
     )
 
@@ -231,20 +232,3 @@ def _month_window_start(
         raise ValueError("month_count exceeds the supported date range")
     year, zero_based_month = divmod(month_index, 12)
     return date(year, zero_based_month + 1, 1)
-
-
-def _source_categories_or_none(
-    source_categories: Collection[str],
-) -> list[str] | None:
-    """保存方針に合わせて空カテゴリをNoneへ正規化
-
-    Args:
-        source_categories: scraper が取得した取得元カテゴリ
-
-    Returns:
-        カテゴリが1件以上ある場合は文字列リスト、空の場合はNone
-    """
-
-    if not source_categories:
-        return None
-    return list(source_categories)
