@@ -32,11 +32,8 @@ from ._crawl_state_storage import (
 from ._failure_diagnostics import (
     FIXED_FAILURE_DIAGNOSTICS, LEGACY_FAILURE_DIAGNOSTIC, classify_failure,
 )
-from .env_press import (
-    ArchiveMonthLink,
-    CrawlStopReason,
-    _has_same_origin,
-)
+from ._url_validation import _has_same_origin
+from .env_press import ArchiveMonthLink, CrawlStopReason
 
 
 class CrawlState:

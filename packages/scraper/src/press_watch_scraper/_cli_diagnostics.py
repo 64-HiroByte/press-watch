@@ -10,14 +10,13 @@ from urllib.error import HTTPError, URLError
 
 from ._crawl_state_manifest import CrawlStateError
 from ._failure_diagnostics import classify_failure
+from ._url_validation import UrlValidationReason, _InvalidUrlError
 from .env_press import (
     UNSAFE_REDIRECT_REASON,
     InvalidArchiveMonthUrlError,
     InvalidFetchUrlError,
     InvalidPressReleaseUrlError,
     RobotsCheckError,
-    UrlValidationReason,
-    _InvalidUrlError,
 )
 
 

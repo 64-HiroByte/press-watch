@@ -2,6 +2,7 @@ from datetime import date
 from pathlib import Path
 import unittest
 
+from press_watch_scraper._url_validation import _InvalidUrlError
 from press_watch_scraper.env_press import (
     InvalidArchiveMonthUrlError,
     InvalidPressReleaseUrlError,
@@ -450,7 +451,7 @@ class EnvPressParserTest(unittest.TestCase):
         self.assertEqual(items[0].url, EXPECTED_ABSOLUTE_PRESS_URL)
 
     def test_parse_press_releases_rejects_unsafe_urls(self) -> None:
-        """不正な発表URLを固定の検証理由で拒否すること"""
+        """不正な発表URLを拒否し、例外と原因に固定の検証理由だけを残すこと"""
 
         cases = (
             ('javascript:alert(1)', 'unsupported_scheme'),
@@ -490,6 +491,10 @@ class EnvPressParserTest(unittest.TestCase):
                 self.assertEqual(
                     str(raised.exception), f'invalid press release URL: validation={reason}',
                 )
+                cause = raised.exception.__cause__
+                self.assertIsInstance(cause, _InvalidUrlError)
+                self.assertEqual(cause.reason, reason)
+                self.assertEqual(str(cause), reason)
 
     def test_parse_press_releases_stops_instead_of_returning_partial_data(
         self,
@@ -600,10 +605,23 @@ class EnvPressParserTest(unittest.TestCase):
         self.assertEqual(len(links), 1)
         self.assertEqual(links[0].url, EXPECTED_MONTH_URL)
 
+    def test_archive_month_links_accept_explicit_default_ports(self) -> None:
+        """起点で省略された既定ポートを明示した月別リンクを受理"""
+
+        for scheme, port in (('https', 443), ('http', 80)):
+            with self.subTest(scheme=scheme):
+                url = f'{scheme}://example.com:{port}/press/202605.html'
+                links = parse_archive_month_links(
+                    _archive_month_link('2026年5月', url),
+                    base_url=f'{scheme}://example.com/press/',
+                )
+                self.assertEqual([link.url for link in links], [url])
+
     def test_parse_archive_month_links_rejects_unsafe_urls(self) -> None:
-        """不正な月別URLを固定の検証理由で拒否すること"""
+        """不正な月別URLを拒否し、例外と原因に固定の検証理由だけを残すこと"""
 
         cases = (
+            ('https://www.env.go.jp:8443/press/202605.html', 'cross_origin'),
             (
                 'https://example.com/press/202605.html',
                 'cross_origin',
@@ -637,6 +655,10 @@ class EnvPressParserTest(unittest.TestCase):
                 self.assertEqual(
                     str(raised.exception), f'invalid archive month URL: validation={reason}',
                 )
+                cause = raised.exception.__cause__
+                self.assertIsInstance(cause, _InvalidUrlError)
+                self.assertEqual(cause.reason, reason)
+                self.assertEqual(str(cause), reason)
 
     # 不完全なHTMLや想定外の表記はスキップする。
     def test_parse_press_releases_skips_invalid_date(self) -> None:

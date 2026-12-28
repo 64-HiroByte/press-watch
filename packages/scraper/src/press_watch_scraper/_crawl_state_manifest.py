@@ -4,7 +4,7 @@ from datetime import UTC, datetime, timedelta
 import re
 from typing import Any
 
-from .env_press import _has_same_origin, _resolve_http_url
+from ._url_validation import _has_same_origin, _resolve_http_url
 
 
 MANIFEST_VERSION = 1

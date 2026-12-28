@@ -261,9 +261,26 @@ class ScraperOutputCliTest(unittest.TestCase):
             'exception=InvalidPressReleaseUrlError',
             stderr,
         )
-        self.assertIn('reason=invalid press release URL', stderr)
+        self.assertIn('reason=invalid press release URL validation=non_ascii_character', stderr)
+        self.assertNotIn(str(html_path), stderr)
         self.assertNotIn(invalid_title, stderr)
         self.assertNotIn("/press/日本語.html", stderr)
+
+    def test_main_reports_invalid_archive_url_without_private_input(self) -> None:
+        """認証情報を含む月別リンクを取得せず、固定理由だけを診断に残すこと"""
+
+        href = 'https://dummy-private@example.com/press/202605.html'
+        html = _press_index_html().replace('/press/202605.html', href)
+        with patch.object(cli, FETCH_PRESS_PAGE_HTML_ATTR, return_value=html) as fetch:
+            code, stdout, stderr = _run_cli_raw(*_url_args(), *_archive_month_limit_args(1))
+
+        fetch.assert_called_once()
+        self.assertEqual((code, stdout), (1, ''))
+        self.assertEqual(len(stderr.splitlines()), 1)
+        self.assertIn('exception=InvalidArchiveMonthUrlError', stderr)
+        self.assertIn('reason=invalid archive month URL validation=credentials_not_allowed', stderr)
+        for private in (EXAMPLE_INDEX_URL, href, 'dummy-private', '1件目の発表'):
+            self.assertNotIn(private, stderr)
 
     def test_main_does_not_create_output_file_on_fetch_error(self) -> None:
         """HTML取得失敗時にJSONスナップショットを作成しないこと"""
