@@ -6,7 +6,7 @@ import unicodedata
 from sqlalchemy.orm import Session
 
 from press_watch_api.repositories import fixed_category as repository
-from press_watch_api.services.fixed_category_seed import (
+from press_watch_api.services.fixed_category_csv import (
     FixedCategoryCsvError,
     load_fixed_category_seed,
 )
