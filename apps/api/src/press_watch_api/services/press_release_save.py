@@ -8,12 +8,8 @@ from sqlalchemy.orm import Session
 
 from press_watch_api.models.press_release import PressRelease as PressReleaseModel
 from press_watch_api.repositories.fixed_category import create_press_release_fixed_categories
-from press_watch_api.repositories.press_release import (
-    create_press_releases,
-    get_latest_press_release_published_at,
-    list_press_release_source_urls_published_from,
-)
-from press_watch_api.schemas.press_release import PressReleaseCreate
+from press_watch_api.repositories.press_release import create_press_releases
+from press_watch_api.schemas.press_release_create import PressReleaseCreate
 from press_watch_api.services import fixed_category_classification as classification
 
 
@@ -54,16 +50,17 @@ def to_press_release_create(
         fetched_at: 環境省ページからデータを取得した日時
 
     Returns:
-        DB新規保存用の報道発表DTO
+        取得元カテゴリと取得日時を正規化した保存用DTO
+
+    Raises:
+        ValidationError: 取得結果や取得日時が保存用DTOの入力規約を満たさない場合
     """
 
     return PressReleaseCreate(
         title=release.title,
         source_url=release.url,
         published_at=release.published_at,
-        source_categories=_source_categories_or_none(
-            release.source_categories,
-        ),
+        source_categories=list(release.source_categories),
         fetched_at=fetched_at or datetime.now(UTC),
     )
 
@@ -168,83 +165,3 @@ def save_press_releases(
         saved_press_releases=saved_press_releases,
         skipped_count=len(create_dtos) - len(saved_press_releases),
     )
-
-
-def list_known_release_urls_for_crawl(
-    session: Session,
-    *,
-    month_count: int,
-) -> tuple[str, ...]:
-    """差分取得の既知URLとして直近の保存済みURLを取得
-
-    Args:
-        session: 取得に使うSQLAlchemyセッション
-        month_count: 最新公開月を含めて取得する月数
-
-    Returns:
-        scraper 側へ取得済みとして渡す `source_url` のタプル
-
-    Raises:
-        ValueError: 月数が0以下または日付範囲を超える場合
-    """
-
-    if month_count <= 0:
-        raise ValueError("month_count must be positive")
-
-    latest_published_at = get_latest_press_release_published_at(session)
-    if latest_published_at is None:
-        return ()
-
-    published_from = _month_window_start(
-        latest_published_at,
-        month_count,
-    )
-    return list_press_release_source_urls_published_from(
-        session,
-        published_from,
-    )
-
-
-def _month_window_start(
-    latest_published_at: date,
-    month_count: int,
-) -> date:
-    """最新公開月を含む月範囲の開始日を算出
-
-    Args:
-        latest_published_at: 保存済み報道発表の最新公開日
-        month_count: 最新公開月を含める月数
-
-    Returns:
-        月範囲の最初の月の1日
-
-    Raises:
-        ValueError: 算出結果がPythonの日付範囲より前になる場合
-    """
-
-    month_index = (
-        latest_published_at.year * 12
-        + latest_published_at.month
-        - month_count
-    )
-    if month_index < 12:
-        raise ValueError("month_count exceeds the supported date range")
-    year, zero_based_month = divmod(month_index, 12)
-    return date(year, zero_based_month + 1, 1)
-
-
-def _source_categories_or_none(
-    source_categories: Collection[str],
-) -> list[str] | None:
-    """保存方針に合わせて空カテゴリをNoneへ正規化
-
-    Args:
-        source_categories: scraper が取得した取得元カテゴリ
-
-    Returns:
-        カテゴリが1件以上ある場合は文字列リスト、空の場合はNone
-    """
-
-    if not source_categories:
-        return None
-    return list(source_categories)

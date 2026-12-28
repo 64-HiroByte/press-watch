@@ -20,7 +20,8 @@ from press_watch_api.repositories.press_release import (
     create_press_release,
     list_press_releases,
 )
-from press_watch_api.schemas.press_release import PressReleaseCreate
+from press_watch_api.schemas.press_release_create import PressReleaseCreate
+from press_watch_api.services.known_release_urls import list_known_release_urls_for_crawl
 from press_watch_api.services.press_release_save import save_press_releases
 from press_watch_api.services.fixed_category_csv import load_fixed_category_seed
 from press_watch_api.services.fixed_category_seed import seed_fixed_categories
@@ -501,6 +502,27 @@ class PostgreSQLFoundationIntegrationTest(unittest.TestCase):
                 _press_release_create(source_url=source_url),
             )
 
+    def test_known_urls_include_first_day_of_window_but_not_previous_day(self) -> None:
+        """最新公開月から年をまたぐ3か月の初日を含め、前日を除いてID順に取得"""
+
+        latest = "https://example.test/press/latest"
+        first = "https://example.test/press/first"
+        for url, published_at in (
+            (latest, date(2026, 1, 15)),
+            ("https://example.test/press/previous", date(2025, 10, 31)),
+            (first, date(2025, 11, 1)),
+            ("https://example.test/press/middle", date(2025, 12, 1)),
+        ):
+            create_press_release(
+                self.session,
+                _press_release_create(source_url=url, published_at=published_at),
+            )
+
+        self.assertEqual(
+            list_known_release_urls_for_crawl(self.session, month_count=3),
+            (latest, first, "https://example.test/press/middle"),
+        )
+
     def test_save_service_handles_database_and_input_duplicates(self) -> None:
         """DB既存と入力内重複をskipし保存結果を入力順で返すこと"""
 
@@ -851,6 +873,7 @@ def _press_release_create(
     *,
     title: str = "報道発表",
     source_url: str,
+    published_at: date = date(2026, 8, 27),
     source_categories: list[str] | None = None,
 ) -> PressReleaseCreate:
     """DB統合テスト用の報道発表保存DTOを生成
@@ -858,6 +881,7 @@ def _press_release_create(
     Args:
         title: 報道発表タイトル
         source_url: 一意制約を確認できるテスト用URL
+        published_at: 既知URLの対象期間を判定する公開日
         source_categories: PostgreSQL配列へ保存する取得元カテゴリ
 
     Returns:
@@ -867,7 +891,7 @@ def _press_release_create(
     return PressReleaseCreate(
         title=title,
         source_url=source_url,
-        published_at=date(2026, 8, 27),
+        published_at=published_at,
         source_categories=source_categories,
         fetched_at=datetime(2026, 8, 27, 10, 0, tzinfo=UTC),
     )

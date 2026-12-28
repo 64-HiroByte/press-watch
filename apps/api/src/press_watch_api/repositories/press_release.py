@@ -11,7 +11,7 @@ from press_watch_api.models.fixed_category import (
     PressReleaseFixedCategory,
 )
 from press_watch_api.models.press_release import PressRelease
-from press_watch_api.schemas.press_release import PressReleaseCreate
+from press_watch_api.schemas.press_release_create import PressReleaseCreate
 
 
 def list_press_release_titles_after_id(

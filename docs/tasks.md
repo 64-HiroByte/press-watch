@@ -547,8 +547,8 @@ READMEと構成図に分割後の構成を反映できるよう、Phase 9の仕�
 ### グループ3　APIサービス・DTO
 
 - [x] 6　[固定カテゴリCSVの読込みと検証を独立させる](python-refactoring.md#6-固定カテゴリcsv)
-- [ ] 7　[保存DTOを独立させる](python-refactoring.md#7-保存dto)
-- [ ] 8　[既知URL取得を独立させる](python-refactoring.md#8-既知url取得)
+- [x] 7　[保存DTOを独立させる](python-refactoring.md#7-保存dto)
+- [x] 8　[既知URL取得を独立させる](python-refactoring.md#8-既知url取得)
 
 ### グループ4　API取得コマンド
 

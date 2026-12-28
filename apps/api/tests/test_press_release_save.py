@@ -8,10 +8,8 @@ from sqlalchemy.dialects import postgresql
 from sqlalchemy.orm import Session
 
 from press_watch_api.models.press_release import PressRelease
-from press_watch_api.schemas.press_release import PressReleaseCreate
 from press_watch_api.services import fixed_category_classification as classification
 from press_watch_api.services.press_release_save import (
-    list_known_release_urls_for_crawl,
     save_press_releases,
     to_press_release_create,
     to_press_release_creates,
@@ -33,145 +31,8 @@ class ScraperPressReleaseStub:
     source_categories: tuple[str, ...]
 
 
-class PressReleaseCreateSchemaTest(unittest.TestCase):
-    """報道発表保存DTOのテスト"""
-
-    def test_press_release_create_requires_timezone_aware_fetched_at(
-        self,
-    ) -> None:
-        """取得日時にtimezone naiveな値を許可しないこと"""
-
-        with self.assertRaises(ValidationError):
-            PressReleaseCreate(
-                title="報道発表",
-                source_url=SOURCE_URL_1,
-                published_at=date(2026, 5, 26),
-                source_categories=["総合政策"],
-                fetched_at=datetime(2026, 5, 26, 10, 0),
-            )
-
-    def test_press_release_create_normalizes_fetched_at_to_utc(self) -> None:
-        """取得日時をUTCへ正規化すること"""
-
-        fetched_at = datetime(
-            2026,
-            5,
-            26,
-            19,
-            0,
-            tzinfo=timezone(timedelta(hours=9)),
-        )
-
-        dto = PressReleaseCreate(
-            title="報道発表",
-            source_url=SOURCE_URL_1,
-            published_at=date(2026, 5, 26),
-            source_categories=["総合政策"],
-            fetched_at=fetched_at,
-        )
-
-        self.assertEqual(dto.fetched_at, datetime(2026, 5, 26, 10, 0, tzinfo=UTC))
-
-    def test_press_release_create_rejects_empty_required_text(self) -> None:
-        """必須文字列に空文字列を許可しないこと"""
-
-        with self.assertRaises(ValidationError):
-            PressReleaseCreate(
-                title="  ",
-                source_url=SOURCE_URL_1,
-                published_at=date(2026, 5, 26),
-                source_categories=["総合政策"],
-                fetched_at=datetime(2026, 5, 26, 10, 0, tzinfo=UTC),
-            )
-
-    def test_press_release_create_rejects_invalid_source_url(self) -> None:
-        """保存対象のASCII HTTP(S) URI以外を許可しないこと"""
-
-        cases = (
-            ("", "must not be empty"),
-            ("ftp://example.com/press/1", "unsupported_scheme"),
-            (
-                "https://user:password@example.com/press/1",
-                "credentials_not_allowed",
-            ),
-            (
-                "https://example.com/press/invalid path.html",
-                "unsafe_character",
-            ),
-            (
-                "https://example.com/press/invalid<path.html",
-                "unsafe_character",
-            ),
-            (
-                "https://example.com/press/invalid\\path.html",
-                "unsafe_character",
-            ),
-            (
-                "https://example.com/press/invalid%ZZpath.html",
-                "invalid_percent_escape",
-            ),
-            (
-                "https://example.com/press/日本語.html",
-                "non_ascii_character",
-            ),
-            (
-                "https://exa%20mple.com/press/1",
-                "invalid_host_or_port",
-            ),
-            (
-                "https://example.com:invalid/press/1",
-                "invalid_host_or_port",
-            ),
-        )
-
-        for source_url, reason in cases:
-            with self.subTest(source_url=source_url):
-                with self.assertRaises(ValidationError) as raised:
-                    PressReleaseCreate(
-                        title="報道発表",
-                        source_url=source_url,
-                        published_at=date(2026, 5, 26),
-                        source_categories=["総合政策"],
-                        fetched_at=datetime(
-                            2026,
-                            5,
-                            26,
-                            10,
-                            0,
-                            tzinfo=UTC,
-                        ),
-                    )
-                self.assertIn(reason, str(raised.exception))
-
-    def test_press_release_create_accepts_percent_encoded_unicode_url(
-        self,
-    ) -> None:
-        """percent encode済みの日本語パスをURIとして許可すること"""
-
-        source_url = (
-            "https://example.com/press/"
-            "%E6%97%A5%E6%9C%AC%E8%AA%9E.html"
-        )
-
-        dto = PressReleaseCreate(
-            title="報道発表",
-            source_url=source_url,
-            published_at=date(2026, 5, 26),
-            source_categories=["総合政策"],
-            fetched_at=datetime(2026, 5, 26, 10, 0, tzinfo=UTC),
-        )
-
-        self.assertEqual(dto.source_url, source_url)
-
-
-class PressReleaseSaveServiceTest(unittest.TestCase):
+class PressReleaseConversionTest(unittest.TestCase):
     """scraper 取得結果からDB保存DTOへの変換テスト"""
-
-    def setUp(self) -> None:
-        # このクラスは原本保存の契約を確認し、ルール照合は専用テストへ分ける。
-        self.rule_loader = self.enterContext(patch.object(
-            classification, "load_fixed_category_rules", return_value=((51, "大気"),),
-        ))
 
     def test_to_press_release_create_maps_scraper_fields_to_save_dto(
         self,
@@ -194,14 +55,24 @@ class PressReleaseSaveServiceTest(unittest.TestCase):
     def test_to_press_release_create_normalizes_empty_categories_to_none(
         self,
     ) -> None:
-        """空の取得元カテゴリをNoneへ正規化すること"""
+        """空カテゴリをNoneにし、UTC+9の19時をUTCの10時に変換すること"""
 
         release = _scraped_release(source_categories=())
-        fetched_at = datetime(2026, 5, 26, 10, 0, tzinfo=UTC)
+        fetched_at = datetime(2026, 5, 26, 19, 0, tzinfo=timezone(timedelta(hours=9)))
 
         dto = to_press_release_create(release, fetched_at=fetched_at)
 
         self.assertIsNone(dto.source_categories)
+        self.assertEqual(dto.fetched_at, datetime(2026, 5, 26, 10, 0, tzinfo=UTC))
+        self.assertEqual(dto.fetched_at.utcoffset(), timedelta(0))
+
+    def test_to_press_release_create_rejects_naive_fetched_at(self) -> None:
+        """サービス経由でもタイムゾーンのない取得日時を拒否すること"""
+
+        with self.assertRaises(ValidationError) as caught:
+            to_press_release_create(_scraped_release(), fetched_at=datetime(2026, 5, 26, 10))
+
+        self.assertEqual(caught.exception.errors()[0]["loc"], ("fetched_at",))
 
     def test_to_press_release_create_uses_utc_now_when_fetched_at_is_omitted(
         self,
@@ -239,6 +110,16 @@ class PressReleaseSaveServiceTest(unittest.TestCase):
             [release.url for release in releases],
         )
         self.assertEqual([dto.fetched_at for dto in dtos], [fetched_at, fetched_at])
+
+
+class PressReleaseSaveServiceTest(unittest.TestCase):
+    """分類ルールを固定して原本保存と重複除外を検証"""
+
+    def setUp(self) -> None:
+        """分類ルールの読込みをテスト中だけ差し替え、終了時に復元"""
+        self.rule_loader = self.enterContext(patch.object(
+            classification, "load_fixed_category_rules", return_value=((51, "大気"),),
+        ))
 
     def test_save_press_releases_saves_each_scraped_release(
         self,
@@ -533,84 +414,6 @@ class PressReleaseSaveServiceTest(unittest.TestCase):
 
         session.commit.assert_not_called()
         session.rollback.assert_not_called()
-
-    def test_list_known_release_urls_for_crawl_uses_latest_three_months(
-        self,
-    ) -> None:
-        """最新公開月を含む直近3か月のsource_urlを返すこと"""
-
-        session = Mock(spec=Session)
-        session.scalar.return_value = date(2026, 7, 25)
-        session.scalars.return_value = [SOURCE_URL_1, SOURCE_URL_2]
-
-        source_urls = list_known_release_urls_for_crawl(
-            session,
-            month_count=3,
-        )
-
-        self.assertEqual(source_urls, (SOURCE_URL_1, SOURCE_URL_2))
-        session.scalar.assert_called_once()
-        session.scalars.assert_called_once()
-        statement = session.scalars.call_args.args[0]
-        self.assertIn(date(2026, 5, 1), statement.compile().params.values())
-
-    def test_list_known_release_urls_for_crawl_handles_year_boundary(
-        self,
-    ) -> None:
-        """最新公開月から3か月分を年またぎで計算すること"""
-
-        session = Mock(spec=Session)
-        session.scalar.return_value = date(2026, 1, 15)
-        session.scalars.return_value = [SOURCE_URL_1]
-
-        list_known_release_urls_for_crawl(session, month_count=3)
-
-        statement = session.scalars.call_args.args[0]
-        self.assertIn(date(2025, 11, 1), statement.compile().params.values())
-
-    def test_list_known_release_urls_for_crawl_returns_empty_for_empty_db(
-        self,
-    ) -> None:
-        """保存済み報道発表がない場合は空のタプルを返すこと"""
-
-        session = Mock(spec=Session)
-        session.scalar.return_value = None
-
-        source_urls = list_known_release_urls_for_crawl(
-            session,
-            month_count=3,
-        )
-
-        self.assertEqual(source_urls, ())
-        session.scalars.assert_not_called()
-
-    def test_list_known_release_urls_for_crawl_rejects_non_positive_month_count(
-        self,
-    ) -> None:
-        """既知URLの取得月数に0以下を許可しないこと"""
-
-        session = Mock(spec=Session)
-
-        with self.assertRaisesRegex(ValueError, "month_count must be positive"):
-            list_known_release_urls_for_crawl(session, month_count=0)
-
-        session.scalar.assert_not_called()
-
-    def test_list_known_release_urls_for_crawl_rejects_date_range_overflow(
-        self,
-    ) -> None:
-        """Pythonの日付範囲を超える月数を拒否すること"""
-
-        session = Mock(spec=Session)
-        session.scalar.return_value = date(1, 1, 1)
-
-        with self.assertRaisesRegex(
-            ValueError,
-            "month_count exceeds the supported date range",
-        ):
-            list_known_release_urls_for_crawl(session, month_count=2)
-
-        session.scalars.assert_not_called()
 
 
 class PressReleaseClassificationSaveTest(unittest.TestCase):
