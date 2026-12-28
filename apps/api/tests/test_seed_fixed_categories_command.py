@@ -11,9 +11,9 @@ from sqlalchemy.exc import StatementError
 from sqlalchemy.orm import Session
 
 from press_watch_api.commands import seed_fixed_categories as command
+from press_watch_api.services.fixed_category_csv import parse_fixed_category_csv
 from press_watch_api.services.fixed_category_seed import (
     FixedCategorySeedResult,
-    parse_fixed_category_csv,
     seed_fixed_categories as seed_service,
 )
 

@@ -21,7 +21,8 @@ from integration_tests.sql_statement_counter import count_save_sql_statements
 from press_watch_api.commands.fetch_and_save_env_press import ScraperCliRelease
 from press_watch_api.dependencies import get_db_session
 from press_watch_api.main import app
-from press_watch_api.services.fixed_category_seed import load_fixed_category_seed, seed_fixed_categories
+from press_watch_api.services.fixed_category_csv import load_fixed_category_seed
+from press_watch_api.services.fixed_category_seed import seed_fixed_categories
 from press_watch_api.services.press_release_save import (
     PressReleaseSaveResult,
     save_press_releases,

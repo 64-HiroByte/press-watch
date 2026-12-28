@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 
 from press_watch_api.models.fixed_category import FixedCategory, FixedCategoryKeyword
 from press_watch_api.services import fixed_category_classification as service
-from press_watch_api.services.fixed_category_seed import (
+from press_watch_api.services.fixed_category_csv import (
     FixedCategoryCsvError,
     parse_fixed_category_csv,
     load_fixed_category_seed,
@@ -76,11 +76,18 @@ class FixedCategoryRulesTest(unittest.TestCase):
                     service.load_fixed_category_rules(self.session)
 
     def test_wraps_csv_read_and_validation_errors_without_original_details(self) -> None:
+        """CSVの読込み・検証失敗時は元例外の表示を抑え、DB照合前に固定理由で終了"""
         for error in (OSError("private path sentinel"), FixedCategoryCsvError("fixed_categories.csv", "invalid value")):
             with self.subTest(error=type(error).__name__):
+                self.loader.reset_mock()
                 self.loader.side_effect = error
-                with self.assertRaisesRegex(service.FixedCategoryClassificationError, "^fixed category CSV could not be loaded$"):
+                with self.assertRaisesRegex(
+                    service.FixedCategoryClassificationError, "^fixed category CSV could not be loaded$",
+                ) as caught:
                     service.load_fixed_category_rules(self.session)
+                self.loader.assert_called_once_with()
+                self.assertIsNone(caught.exception.__cause__)
+                self.assertTrue(caught.exception.__suppress_context__)
                 self.repository.list_fixed_categories.assert_not_called()
                 self.repository.list_fixed_category_keywords.assert_not_called()
 

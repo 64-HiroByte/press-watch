@@ -22,7 +22,8 @@ from press_watch_api.models.fixed_category import (
 from press_watch_api.models.press_release import PressRelease
 from press_watch_api.repositories.press_release import create_press_release
 from press_watch_api.services import fixed_category_classification as classification
-from press_watch_api.services.fixed_category_seed import load_fixed_category_seed, seed_fixed_categories
+from press_watch_api.services.fixed_category_csv import load_fixed_category_seed
+from press_watch_api.services.fixed_category_seed import seed_fixed_categories
 from press_watch_api.services.press_release_save import save_press_releases, to_press_release_create
 
 
