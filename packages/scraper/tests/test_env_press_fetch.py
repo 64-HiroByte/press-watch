@@ -419,6 +419,22 @@ class EnvPressFetchTest(unittest.TestCase):
             'https://example.com/press/redirected.html',
         )
 
+    def test_redirect_handler_checks_effective_port(self) -> None:
+        """既定ポートの省略は許可し、同一ホストの別ポートへの転送を拒否"""
+
+        handler = _SameOriginRedirectHandler()
+        request = Request('https://example.com:443/press/')
+        redirected = handler.redirect_request(
+            request, None, 302, 'Found', Message(), FETCH_URL,
+        )
+        self.assertEqual(redirected.full_url, FETCH_URL)
+        with self.assertRaisesRegex(HTTPError, 'validation=cross_origin') as raised:
+            handler.redirect_request(
+                request, Mock(), 302, 'Found', Message(),
+                'https://example.com:8443/press/',
+            )
+        raised.exception.close()
+
     def test_redirect_handler_rejects_cross_origin_redirect(self) -> None:
         """外部オリジンへのHTTPリダイレクトを拒否すること"""
 
