@@ -1,5 +1,6 @@
 """ローカル巡回stateのファイル保存と安全性検証"""
 
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -103,11 +104,11 @@ def validate_state_file(path: Path, label: str) -> None:
         raise CrawlStateError(f'{label} permissions must be 0600')
 
 
-def read_manifest(path: Path) -> dict[str, Any]:
+def read_manifest(root: Path) -> dict[str, Any]:
     """stateのmanifestをJSONオブジェクトとして読み込み
 
     Args:
-        path: manifestのファイルパス
+        root: 巡回stateのディレクトリ
 
     Returns:
         JSONから復元したmanifest
@@ -116,6 +117,7 @@ def read_manifest(path: Path) -> dict[str, Any]:
         CrawlStateError: ファイルまたはJSONオブジェクトが不正な場合
     """
 
+    path = root / MANIFEST_FILENAME
     validate_state_file(path, 'crawl state manifest')
     try:
         manifest_value = json.loads(path.read_text(encoding=JSON_ENCODING))
@@ -124,6 +126,100 @@ def read_manifest(path: Path) -> dict[str, Any]:
     if not isinstance(manifest_value, dict):
         raise CrawlStateError('crawl state manifest must be an object')
     return manifest_value
+
+
+def write_manifest(root: Path, manifest: dict[str, Any]) -> None:
+    """巡回記録を改行付きのUTF-8 JSONとして原子的に保存
+
+    Args:
+        root: 巡回stateのディレクトリ
+        manifest: 現在の巡回記録
+
+    Raises:
+        OSError: manifestの保存に失敗した場合
+    """
+
+    payload = json.dumps(manifest, ensure_ascii=False, indent=2)
+    atomic_write(
+        root / MANIFEST_FILENAME,
+        f'{payload}\n'.encode(JSON_ENCODING),
+    )
+
+
+def encode_page(html: str) -> bytes:
+    """保存と検証に使うHTMLのバイト列を生成
+
+    Args:
+        html: 取得したページ本文
+
+    Returns:
+        UTF-8に変換した本文
+
+    Raises:
+        UnicodeEncodeError: 本文をUTF-8に変換できない場合
+    """
+
+    return html.encode(JSON_ENCODING)
+
+
+def set_page_metadata(page: dict[str, Any], payload: bytes) -> None:
+    """保存したHTMLのサイズとSHA-256をmanifestのページ情報に設定
+
+    Args:
+        page: 保存先に対応するページ情報
+        payload: 原子的書込みに使ったバイト列
+    """
+
+    page['size_bytes'] = len(payload)
+    page['sha256'] = hashlib.sha256(payload).hexdigest()
+
+
+def validate_page_not_symlink(path: Path) -> None:
+    """再取得候補も含めて保存先のシンボリックリンクを拒否
+
+    Args:
+        path: manifestが指定するHTMLのパス
+
+    Raises:
+        CrawlStateError: 保存先がシンボリックリンクの場合
+    """
+
+    if path.is_symlink():
+        raise CrawlStateError('saved crawl page must not be a symlink')
+
+
+def read_valid_page(root: Path, page: dict[str, Any]) -> str:
+    """保存HTMLを検証して読み込み
+
+    Args:
+        root: 巡回stateのディレクトリ
+        page: manifestに記録されたページ情報
+
+    Returns:
+        UTF-8で復号した保存HTML
+
+    Raises:
+        CrawlStateError: ファイル、権限、サイズ、SHA-256が不正な場合
+        UnicodeError: 保存HTMLをUTF-8で復号できない場合
+        OSError: ファイルの読込みに失敗した場合
+    """
+
+    page_path = root / page['file']
+    validate_state_file(
+        page_path,
+        f'saved crawl page {page["id"]}',
+    )
+    page_bytes = page_path.read_bytes()
+    if len(page_bytes) != page['size_bytes']:
+        raise CrawlStateError(
+            f'saved crawl page size does not match: {page["id"]}'
+        )
+    page_hash = hashlib.sha256(page_bytes).hexdigest()
+    if page_hash != page['sha256']:
+        raise CrawlStateError(
+            f'saved crawl page hash does not match: {page["id"]}'
+        )
+    return page_bytes.decode(JSON_ENCODING)
 
 
 def validated_cleanup_entries(
@@ -172,6 +268,29 @@ def validated_cleanup_entries(
     for temporary_path in temporary_paths:
         validate_state_file(temporary_path, 'crawl state temporary file')
     return sorted(expected_page_paths), temporary_paths
+
+
+def remove_validated_files(
+    root: Path,
+    page_paths: list[Path],
+    temporary_paths: list[Path],
+) -> None:
+    """全対象の検証後にHTML、一時ファイル、manifest、空ディレクトリの順に削除
+
+    Args:
+        root: 削除可能と確認した完了stateのディレクトリ
+        page_paths: 内容と保存先を検証済みのHTMLパス
+        temporary_paths: 検証済みの内部一時ファイルパス
+
+    Raises:
+        OSError: ファイルまたはディレクトリの削除に失敗した場合
+    """
+
+    for path in [*page_paths, *temporary_paths]:
+        path.unlink()
+    (root / MANIFEST_FILENAME).unlink()
+    (root / PAGES_DIRECTORY_NAME).rmdir()
+    root.rmdir()
 
 
 def _is_internal_temporary_file(

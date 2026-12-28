@@ -1,4 +1,5 @@
 from datetime import UTC, datetime
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -483,6 +484,81 @@ class CrawlStateTest(unittest.TestCase):
 
         self.assertNotIn('user:password', manifest_text)
 
+    def test_saved_page_metadata_matches_utf8_bytes(self) -> None:
+        """保存済みのサイズとSHA-256がマルチバイト文字を含むHTMLのUTF-8表現と一致"""
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / 'state'
+            html = '<p>発表</p>'
+            payload = html.encode('utf-8')
+            _create_state(root).load_or_fetch(INDEX_URL, lambda _: html)
+            page = json.loads((root / 'manifest.json').read_text(encoding='utf-8'))['pages'][0]
+
+            self.assertEqual((root / 'pages/index.html').read_bytes(), payload)
+            self.assertEqual(page['status'], 'saved')
+            self.assertEqual(page['size_bytes'], len(payload))
+            self.assertEqual(page['sha256'], hashlib.sha256(payload).hexdigest())
+
+    def test_encoding_failure_leaves_saving_before_page_write(self) -> None:
+        """UTF-8変換失敗時はsavingの記録だけを残し、HTMLを書き込まないこと"""
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / 'state'
+            state = _create_state(root)
+            with self.assertRaises(UnicodeEncodeError):
+                state.load_or_fetch(INDEX_URL, lambda _: '\ud800')
+
+            page = json.loads((root / 'manifest.json').read_text(encoding='utf-8'))['pages'][0]
+            self.assertEqual(page['status'], 'saving')
+            self.assertIsNone(page['failure'])
+            self.assertFalse((root / 'pages/index.html').exists())
+
+    def test_hash_failure_after_write_requires_explicit_refetch(self) -> None:
+        """ハッシュ算出失敗後はHTMLがあってもsavingのまま、明示指定時だけ再取得"""
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / 'state'
+            state = _create_state(root)
+            with patch(
+                'press_watch_scraper._crawl_state_storage.hashlib.sha256',
+                side_effect=RuntimeError('hash failed'),
+            ) as digest:
+                with self.assertRaisesRegex(RuntimeError, 'hash failed'):
+                    state.load_or_fetch(INDEX_URL, lambda _: INDEX_HTML)
+
+            digest.assert_called_once_with(INDEX_HTML.encode('utf-8'))
+            self.assertEqual((root / 'pages/index.html').read_bytes(), INDEX_HTML.encode('utf-8'))
+            page = json.loads((root / 'manifest.json').read_text(encoding='utf-8'))['pages'][0]
+            self.assertEqual(page['status'], 'saving')
+            self.assertIsNone(page['failure'])
+            with self.assertRaisesRegex(CrawlStateError, 'requires --refetch-invalid-pages'):
+                CrawlState.resume(
+                    root, start_url=INDEX_URL, archive_month_limit=0, all_archive_months=True,
+                )
+
+            resumed = CrawlState.resume(
+                root, start_url=INDEX_URL, archive_month_limit=0, all_archive_months=True,
+                refetch_invalid_pages=True,
+            )
+            fetcher = Mock(return_value=INDEX_HTML)
+            resumed.load_or_fetch(INDEX_URL, fetcher)
+            fetcher.assert_called_once_with(INDEX_URL)
+
+    def test_reuse_rechecks_saved_page_after_resume(self) -> None:
+        """再開後に同じ長さの別内容に変わったHTMLを再利用せず、自動で再取得もしないこと"""
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / 'state'
+            _complete_index_only_state(root)
+            state = CrawlState.resume(
+                root, start_url=INDEX_URL, archive_month_limit=0, all_archive_months=True,
+            )
+            (root / 'pages/index.html').write_bytes(INDEX_HTML.encode('utf-8')[:-1] + b'X')
+            fetcher = Mock()
+            with self.assertRaisesRegex(CrawlStateError, 'hash does not match'):
+                state.load_or_fetch(INDEX_URL, fetcher)
+            fetcher.assert_not_called()
+
     def test_failed_page_replace_leaves_no_partial_html(self) -> None:
         """HTMLの原子的置換失敗時に最終ファイルと一時ファイルを残さないこと"""
 
@@ -851,28 +927,31 @@ class CrawlStateTest(unittest.TestCase):
         self.assertFalse(root_exists)
 
     def test_cleanup_rejects_hash_mismatch_without_deleting_files(self) -> None:
-        """破損HTMLを検出したcleanupはstateを何も削除しないこと"""
+        """起点または後続の月別HTMLが破損していれば、内部一時ファイルを含む全ファイルを保持"""
 
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir) / 'state'
-            _complete_index_only_state(root)
-            page_path = root / 'pages' / 'index.html'
-            original_bytes = page_path.read_bytes()
-            page_path.write_bytes(original_bytes[:-1] + b'X')
-
-            with self.assertRaisesRegex(
-                CrawlStateError,
-                'hash does not match',
-            ):
-                cleanup_crawl_state(root)
-
-            root_still_exists = root.is_dir()
-            manifest_still_exists = (root / 'manifest.json').is_file()
-            page_still_exists = page_path.is_file()
-
-        self.assertTrue(root_still_exists)
-        self.assertTrue(manifest_still_exists)
-        self.assertTrue(page_still_exists)
+            state = _create_state(root)
+            state.load_or_fetch(INDEX_URL, lambda _: INDEX_HTML)
+            state.mark_parsed(INDEX_URL)
+            state.register_archive_pages((ArchiveMonthLink(year=2026, month=5, url=ARCHIVE_URL),))
+            state.load_or_fetch(ARCHIVE_URL, lambda _: ARCHIVE_HTML)
+            state.mark_parsed(ARCHIVE_URL)
+            state.mark_complete(COMPLETED_REASON)
+            temporary = root / '.manifest.json.interrupted.tmp'
+            temporary.write_bytes(b'temporary')
+            temporary.chmod(0o600)
+            pages = (root / 'pages/index.html', root / 'pages/archive-0001.html')
+            files = (root / 'manifest.json', *pages, temporary)
+            for page_path in pages:
+                with self.subTest(page=page_path.name):
+                    original = page_path.read_bytes()
+                    page_path.write_bytes(original[:-1] + b'X')
+                    before = [path.read_bytes() for path in files]
+                    with self.assertRaisesRegex(CrawlStateError, 'hash does not match'):
+                        cleanup_crawl_state(root)
+                    self.assertEqual([path.read_bytes() for path in files], before)
+                    page_path.write_bytes(original)
 
     def test_cleanup_rejects_symlinked_page_without_deleting_files(
         self,
