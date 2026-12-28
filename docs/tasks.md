@@ -534,7 +534,7 @@ READMEと構成図に分割後の構成を反映できるよう、Phase 9の仕�
 
 ### グループ1　URL・診断・巡回状態
 
-- [ ] 1　[scraperのURL検証を独立させる](python-refactoring.md#1-url検証)
+- [x] 1　[scraperのURL検証を独立させる](python-refactoring.md#1-url検証)
 - [ ] 2a　[失敗理由の判定を集約する](python-refactoring.md#2a-失敗理由の判定)
 - [ ] 2b　[巡回状態の保存・読込みを集約する](python-refactoring.md#2b-巡回状態の保存と読込み)
 
