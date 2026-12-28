@@ -1,9 +1,11 @@
 from collections.abc import Callable, Collection
+from pathlib import Path
 import unittest
 from unittest.mock import patch
 from urllib.error import URLError
 
 from press_watch_scraper.env_press import (
+    PRESS_INDEX_URL,
     REQUEST_INTERVAL_SECONDS,
     PressReleaseCrawlResult,
     crawl_press_releases,
@@ -314,7 +316,7 @@ class EnvPressCrawlerTest(unittest.TestCase):
             return html_by_url[url]
 
         with patch(
-            'press_watch_scraper.env_press.fetch_press_page_html',
+            'press_watch_scraper._env_press_http.fetch_press_page_html',
             side_effect=fetch_page,
         ):
             crawl_press_releases(
@@ -331,6 +333,27 @@ class EnvPressCrawlerTest(unittest.TestCase):
                 for limiter in rate_limiters[1:]
             )
         )
+
+    def test_default_snapshot_fetcher_shares_updated_urls(self) -> None:
+        """一覧から追加した月別URLと要求間隔制御を既定の取得処理で共有すること"""
+        html = (Path(__file__).parent / 'fixtures/env_press_index_sample.html').read_text(
+            encoding='utf-8',
+        )
+        allowed = {PRESS_INDEX_URL}
+        with patch(
+            'press_watch_scraper._env_press_http.fetch_press_page_html', return_value=html,
+        ) as fetch:
+            result = crawl_press_releases(all_archive_months=True, snapshot_urls=allowed)
+
+        urls = [PRESS_INDEX_URL, *result.fetched_page_urls]
+        self.assertEqual(len(urls), 3)
+        self.assertEqual(allowed, set(urls))
+        self.assertEqual([call.args[0] for call in fetch.call_args_list], urls)
+        limiter = fetch.call_args_list[0].kwargs['rate_limiter']
+        self.assertIsNotNone(limiter)
+        for call in fetch.call_args_list:
+            self.assertIs(call.kwargs['rate_limiter'], limiter)
+            self.assertIs(call.kwargs['snapshot_urls'], allowed)
 
     # 月別リンクを選び、月別ページから発表を取得する。
     def test_crawl_press_releases_fetches_archive_month_pages(self) -> None:

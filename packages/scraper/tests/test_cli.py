@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from press_watch_scraper import __main__ as cli
+from press_watch_scraper import __main__ as cli, _env_press_http
 
 from cli_test_support import (
     EXAMPLE_INDEX_URL,
@@ -117,7 +117,7 @@ class ScraperCliTest(unittest.TestCase):
         """HTMLファイル未指定時にURLから取得すること"""
 
         # 実HTTP取得を避け、CLIの引数解釈とJSON出力を確認する。
-        with patch.object(cli, FETCH_PRESS_PAGE_HTML_ATTR) as mock_fetch:
+        with patch.object(_env_press_http, FETCH_PRESS_PAGE_HTML_ATTR) as mock_fetch:
             mock_fetch.return_value = _press_index_html()
 
             payload = _run_cli(*_url_args())
@@ -150,7 +150,7 @@ class ScraperCliTest(unittest.TestCase):
     ) -> None:
         """月別ページ数0指定時は単一ページ解析のままにすること"""
 
-        with patch.object(cli, FETCH_PRESS_PAGE_HTML_ATTR) as mock_fetch:
+        with patch.object(_env_press_http, FETCH_PRESS_PAGE_HTML_ATTR) as mock_fetch:
             mock_fetch.return_value = _press_index_html()
 
             payload = _run_cli(

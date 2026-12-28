@@ -4,7 +4,7 @@ from unittest.mock import Mock, call, patch
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, build_opener
 
-from press_watch_scraper.env_press import (
+from press_watch_scraper._env_press_http import (
     InvalidFetchUrlError,
     UNSAFE_REDIRECT_REASON,
     USER_AGENT,
@@ -217,7 +217,7 @@ class RateLimitedTransportTest(unittest.TestCase):
 
         request = Request(FETCH_URL)
         with patch(
-            'press_watch_scraper.env_press.build_opener',
+            'press_watch_scraper._env_press_http.build_opener',
             return_value=opener,
         ) as mock_build_opener:
             _open_same_origin_url(
@@ -226,6 +226,7 @@ class RateLimitedTransportTest(unittest.TestCase):
                 rate_limiter=rate_limiter,
             )
 
+        mock_build_opener.assert_called_once()
         handlers = mock_build_opener.call_args.args
         http_handlers = [
             handler
@@ -282,7 +283,7 @@ class EnvPressFetchTest(unittest.TestCase):
 
         # 実HTTP通信を避け、取得関数に渡したRequestとtimeoutを確認する。
         with patch(
-            'press_watch_scraper.env_press._open_same_origin_url'
+            'press_watch_scraper._env_press_http._open_same_origin_url'
         ) as mock_open_url:
             mock_open_url.return_value = _Response(
                 EXPECTED_HTML_TEXT.encode('utf-8'),
@@ -294,6 +295,7 @@ class EnvPressFetchTest(unittest.TestCase):
                 timeout=TIMEOUT_SECONDS,
             )
 
+        mock_open_url.assert_called_once()
         request = mock_open_url.call_args.args[0]
         headers = {
             name.lower(): value
@@ -314,11 +316,12 @@ class EnvPressFetchTest(unittest.TestCase):
         body = EXPECTED_HTML_TEXT.encode('cp932')
 
         with patch(
-            'press_watch_scraper.env_press._open_same_origin_url'
+            'press_watch_scraper._env_press_http._open_same_origin_url'
         ) as mock_open_url:
             mock_open_url.return_value = _Response(body, charset='cp932')
 
             html = fetch_press_page_html()
+            mock_open_url.assert_called_once()
 
         self.assertEqual(html, EXPECTED_HTML_TEXT)
 
@@ -328,11 +331,12 @@ class EnvPressFetchTest(unittest.TestCase):
         body = EXPECTED_HTML_TEXT.encode('utf-8')
 
         with patch(
-            'press_watch_scraper.env_press._open_same_origin_url'
+            'press_watch_scraper._env_press_http._open_same_origin_url'
         ) as mock_open_url:
             mock_open_url.return_value = _Response(body)
 
             html = fetch_press_page_html()
+            mock_open_url.assert_called_once()
 
         self.assertEqual(html, EXPECTED_HTML_TEXT)
 
@@ -340,7 +344,7 @@ class EnvPressFetchTest(unittest.TestCase):
         """デコード不能なバイト列を置換すること"""
 
         with patch(
-            'press_watch_scraper.env_press._open_same_origin_url'
+            'press_watch_scraper._env_press_http._open_same_origin_url'
         ) as mock_open_url:
             mock_open_url.return_value = _Response(
                 INVALID_UTF8_BYTES,
@@ -348,6 +352,7 @@ class EnvPressFetchTest(unittest.TestCase):
             )
 
             html = fetch_press_page_html()
+            mock_open_url.assert_called_once()
 
         self.assertEqual(html, DECODE_REPLACEMENT_CHARACTER)
 
@@ -390,7 +395,7 @@ class EnvPressFetchTest(unittest.TestCase):
         for url, reason in cases:
             with self.subTest(url=url):
                 with patch(
-                    'press_watch_scraper.env_press._open_same_origin_url'
+                    'press_watch_scraper._env_press_http._open_same_origin_url'
                 ) as mock_open_url:
                     with self.assertRaises(
                         InvalidFetchUrlError
@@ -463,12 +468,13 @@ class EnvPressFetchTest(unittest.TestCase):
         """HTTP取得時の例外を呼び出し元へ伝播すること"""
 
         with patch(
-            'press_watch_scraper.env_press._open_same_origin_url'
+            'press_watch_scraper._env_press_http._open_same_origin_url'
         ) as mock_open_url:
             mock_open_url.side_effect = URLError(FETCH_ERROR_REASON)
 
             with self.assertRaises(URLError):
                 fetch_press_page_html()
+            mock_open_url.assert_called_once()
 
 
 if __name__ == '__main__':
