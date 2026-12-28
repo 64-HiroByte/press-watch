@@ -542,7 +542,7 @@ READMEと構成図に分割後の構成を反映できるよう、Phase 9の仕�
 
 - [x] 3　[HTML解析を独立させる](python-refactoring.md#3-html解析)
 - [x] 4　[HTTP取得と取得準備を独立させる](python-refactoring.md#4-http取得と取得準備)
-- [ ] 5　[CLI引数の検証を独立させる](python-refactoring.md#5-cli引数検証)
+- [x] 5　[CLI引数の検証を独立させる](python-refactoring.md#5-cli引数検証)
 
 ### グループ3　APIサービス・DTO
 
