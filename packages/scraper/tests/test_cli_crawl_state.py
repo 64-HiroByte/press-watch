@@ -1023,7 +1023,10 @@ class ScraperCrawlStateCliTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp_dir:
             state_dir = Path(temp_dir) / 'crawl-state'
 
-            with patch.object(cli, 'cleanup_crawl_state') as mock_cleanup:
+            with (
+                patch.object(_env_press_http, FETCH_PRESS_PAGE_HTML_ATTR) as mock_fetch,
+                patch.object(cli, 'cleanup_crawl_state') as mock_cleanup,
+            ):
                 with patch(
                     'sys.argv',
                     _cli_argv(
@@ -1042,6 +1045,7 @@ class ScraperCrawlStateCliTest(unittest.TestCase):
             stderr.getvalue(),
         )
         mock_cleanup.assert_not_called()
+        mock_fetch.assert_not_called()
 
     def test_main_rejects_crawl_state_without_archive_crawl(self) -> None:
         """月別巡回指定なしのstate利用を取得前に拒否すること"""
@@ -1126,6 +1130,29 @@ class ScraperCrawlStateCliTest(unittest.TestCase):
         )
         mock_fetch.assert_not_called()
 
+    def test_main_rejects_output_resolving_to_crawl_state_directory(self) -> None:
+        """出力先の解決結果が巡回状態ディレクトリ自身なら、取得前に終了コード2で拒否すること"""
+        stderr = io.StringIO()
+        with tempfile.TemporaryDirectory() as directory:
+            state = Path(directory) / 'dummy-private-state'
+            arguments = _cli_argv(
+                *_all_archive_months_args(),
+                *_crawl_state_dir_args(state),
+                *_output_args(state / 'pages' / '..'),
+            )
+            with (
+                patch.object(_env_press_http, FETCH_PRESS_PAGE_HTML_ATTR) as mock_fetch,
+                patch('sys.argv', arguments),
+                redirect_stderr(stderr),
+                self.assertRaises(SystemExit) as raised,
+            ):
+                cli.main()
+            self.assertFalse(state.exists())
+        mock_fetch.assert_not_called()
+        self.assertEqual(raised.exception.code, 2)
+        self.assertIn('error: --output must be outside --crawl-state-dir.', stderr.getvalue())
+        self.assertNotIn('dummy-private-state', stderr.getvalue())
+
     def test_main_rejects_known_release_urls_with_crawl_state(self) -> None:
         """既知URLによる差分取得とローカルstateの併用を拒否すること"""
 
@@ -1161,31 +1188,32 @@ class ScraperCrawlStateCliTest(unittest.TestCase):
         mock_fetch.assert_not_called()
 
     def test_main_rejects_from_file_with_crawl_state(self) -> None:
-        """保存HTML入力とローカルstateの併用を拒否すること"""
-
-        stderr = io.StringIO()
+        """保存HTMLと巡回状態の併用を拒否し、全月指定もある場合はその診断を優先すること"""
 
         with tempfile.TemporaryDirectory() as temp_dir:
             state_dir = Path(temp_dir) / 'crawl-state'
             html_path = Path(temp_dir) / 'index.html'
             html_path.write_text(_press_index_html(), encoding='utf-8')
 
-            with patch.object(_env_press_http, FETCH_PRESS_PAGE_HTML_ATTR) as mock_fetch:
-                with patch(
-                    'sys.argv',
-                    _cli_argv(
-                        *_from_file_args(html_path),
-                        *_all_archive_months_args(),
-                        *_crawl_state_dir_args(state_dir),
-                    ),
-                ):
-                    with redirect_stderr(stderr):
-                        with self.assertRaises(SystemExit) as raised:
-                            cli.main()
-
-        self.assertEqual(raised.exception.code, 2)
-        self.assertIn(
-            '--from-file cannot be used with --all-archive-months',
-            stderr.getvalue(),
-        )
-        mock_fetch.assert_not_called()
+            for extra, conflict in (
+                ((), '--crawl-state-dir'),
+                (_all_archive_months_args(), '--all-archive-months'),
+            ):
+                stderr = io.StringIO()
+                arguments = _cli_argv(
+                    *_from_file_args(html_path), *extra, *_crawl_state_dir_args(state_dir),
+                )
+                with self.subTest(conflict=conflict):
+                    with (
+                        patch.object(_env_press_http, FETCH_PRESS_PAGE_HTML_ATTR) as mock_fetch,
+                        patch('sys.argv', arguments),
+                        redirect_stderr(stderr),
+                        self.assertRaises(SystemExit) as raised,
+                    ):
+                        cli.main()
+                    mock_fetch.assert_not_called()
+                    self.assertEqual(raised.exception.code, 2)
+                    self.assertIn(
+                        f'error: --from-file cannot be used with {conflict}.',
+                        stderr.getvalue(),
+                    )

@@ -534,12 +534,16 @@ class CliProcessOutputTest(unittest.TestCase):
     def test_parser_does_not_repeat_invalid_argument(self) -> None:
         """不正な型の引数の値をstderrへ転載せず、終了コード2で拒否すること"""
         stderr = io.StringIO()
-        with redirect_stderr(stderr), patch(
-            'sys.argv', ['scraper', '--archive-month-limit', 'dummy-private-input']
-        ), self.assertRaises(SystemExit) as result:
+        with (
+            patch.object(_env_press_http, FETCH_PRESS_PAGE_HTML_ATTR) as mock_fetch,
+            redirect_stderr(stderr),
+            patch('sys.argv', ['scraper', '--archive-month-limit', 'dummy-private-input']),
+            self.assertRaises(SystemExit) as result,
+        ):
             cli.main()
+        mock_fetch.assert_not_called()
         self.assertEqual(result.exception.code, 2)
-        self.assertIn('error:', stderr.getvalue())
+        self.assertIn('error: invalid arguments. See --help.', stderr.getvalue())
         self.assertNotIn('dummy-private-input', stderr.getvalue())
 
 
