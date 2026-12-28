@@ -339,6 +339,53 @@ class ScraperCrawlStateCliTest(unittest.TestCase):
             ['parsed', 'parsed', 'parsed'],
         )
 
+    def test_progress_failure_distinguishes_manifest_and_cli_reasons(self) -> None:
+        """ページ進捗とrobots要求開始の出力失敗で、要求を送らず記録と診断を出し分けること"""
+
+        write_text = cli.write_text
+        page_progress = 'fetching crawl page: index'
+        for prefix, label, reason in (
+            (page_progress, 'BrokenPipeError', 'output pipe closed'),
+            ('request 1 started', 'RobotsCheckError', 'robots check failed'),
+        ):
+            with self.subTest(prefix=prefix), tempfile.TemporaryDirectory() as directory:
+                state_dir = Path(directory) / 'state'
+
+                def write_progress(output, message: str) -> None:
+                    """指定した進捗行だけ書込みに失敗し、ほかの行は通常どおり出力
+
+                    Args:
+                        output: CLIが選んだ出力先
+                        message: 書き込む進捗行または結果
+
+                    Raises:
+                        BrokenPipeError: 対象の進捗行を書き込む場合
+                    """
+                    if message.startswith(prefix):
+                        raise BrokenPipeError('dummy-private-disconnect')
+                    write_text(output, message)
+
+                with (
+                    patch.object(cli, 'write_text', side_effect=write_progress),
+                    patch.object(env_press._RateLimitedHTTPSHandler, 'do_open') as sent,
+                ):
+                    code, stdout, stderr = _run_cli_raw(
+                        *_url_args(), *_all_archive_months_args(),
+                        *_crawl_state_dir_args(state_dir), *_verbose_args(),
+                    )
+
+                sent.assert_not_called()
+                self.assertEqual((code, stdout), (1, ''))
+                self.assertEqual(page_progress in stderr, prefix != page_progress)
+                self.assertIn(f'exception={label} reason=progress output failed', stderr)
+                manifest = (state_dir / 'manifest.json').read_text(encoding='utf-8')
+                page = json.loads(manifest)['pages'][0]
+                self.assertEqual(page['status'], 'fetch_failed')
+                self.assertEqual(page['failure']['exception'], label)
+                self.assertEqual(page['failure']['reason'], reason)
+                self.assertNotIn('dummy-private-disconnect', manifest + stderr)
+                self.assertNotIn(EXAMPLE_INDEX_URL, stderr)
+
     def test_progress_output_failure_records_failed_page_and_allows_resume(self) -> None:
         """取得中に進捗の出力先が切断されても失敗理由を記録し、巡回を再開できること"""
         html_by_url = _archive_html_by_url()
