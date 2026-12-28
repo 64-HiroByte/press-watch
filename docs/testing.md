@@ -43,7 +43,7 @@ PYTHONPATH=src uv run --locked --no-env-file python -m unittest discover -s test
 cd ../..
 ```
 
-`packages/scraper/tests/`のCLIテストは、次の責務ごとに分けています。
+`packages/scraper/tests/`のCLIとHTTP取得のテストは、次の責務ごとに分けています。
 
 | テストファイル | 確認する内容 |
 | --- | --- |
@@ -51,13 +51,19 @@ cd ../..
 | `test_cli_archive.py` | 月別巡回、停止条件、rate limiterの共有 |
 | `test_cli_output.py` | 出力保存、進捗、stdout抑制、エラー時の診断と出力ファイルの保持 |
 | `test_cli_crawl_state.py` | 巡回stateの保存、再開、検証、削除 |
+| `test_env_press_fetch.py` | 要求間隔、同一オリジンの転送、URL検証と応答の復号 |
+| `test_robots_fetch.py` | robots.txtの確認と再利用、禁止時の未送信、通常取得の転送と診断 |
+| `test_snapshot_fetch.py` | 全月保存時の送信先、転送拒否、応答と制限案内の検査、再開、件数指定との違い |
 
 共通のCLIテスト補助は`cli_test_support.py`、子プロセスで警告を発生させる補助は`scraper_cli_subprocess_support.py`にあります。
+robots.txtと全月保存のテストでは、`http_test_support.py`の合成HTTP応答を共有します。
 個別実行では、巡回stateのテストも含めて`discover`にファイル名を指定します。
 
 ```bash
 cd packages/scraper
 PYTHONPATH=src uv run --locked --no-env-file python -m unittest discover -s tests -p 'test_cli_archive.py'
+PYTHONPATH=src uv run --offline --no-python-downloads --locked --no-env-file python -m unittest discover -s tests -p 'test_robots_fetch.py'
+PYTHONPATH=src uv run --offline --no-python-downloads --locked --no-env-file python -m unittest discover -s tests -p 'test_snapshot_fetch.py'
 cd ../..
 ```
 

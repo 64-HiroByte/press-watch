@@ -19,17 +19,10 @@ from ._env_press_html import (
     parse_archive_month_links,
     parse_press_releases,
 )
+from ._env_press_http import CHARSET, PRESS_INDEX_URL, REQUEST_INTERVAL_SECONDS, prepare_fetcher
 from ._failure_diagnostics import describe_failure
 from .crawl_state import CrawlState, cleanup_crawl_state
-from .env_press import (
-    CHARSET,
-    PRESS_INDEX_URL,
-    CrawlStopReason,
-    REQUEST_INTERVAL_SECONDS,
-    _RequestRateLimiter,
-    crawl_press_releases,
-    fetch_press_page_html,
-)
+from .env_press import CrawlStopReason, crawl_press_releases
 
 
 JSON_OUTPUT_ENCODING = 'utf-8'
@@ -241,29 +234,9 @@ def _run(arguments, diagnostics) -> int:
                 else None
             )
 
-            rate_limiter = _RequestRateLimiter(
-                interval_seconds=REQUEST_INTERVAL_SECONDS,
-                clock=monotonic,
-                sleeper=sleep,
-                progress=progress,
+            network_fetcher = prepare_fetcher(
+                clock=monotonic, sleeper=sleep, progress=progress, snapshot_urls=snapshot_urls,
             )
-
-            def network_fetcher(url: str) -> str:
-                """巡回で使う間隔制限を適用してページを取得
-
-                Args:
-                    url: 巡回対象のページURL
-
-                Returns:
-                    取得したページのHTML
-                """
-                if snapshot_urls is None:
-                    return fetch_press_page_html(url, rate_limiter=rate_limiter)
-                return fetch_press_page_html(
-                    url,
-                    rate_limiter=rate_limiter,
-                    snapshot_urls=snapshot_urls,
-                )
 
             crawl_state: CrawlState | None = None
             if args.crawl_state_dir is not None:
@@ -333,16 +306,8 @@ def _run(arguments, diagnostics) -> int:
             fetched_page_urls: list[str] = []
             stop_reason = None
         else:
-            rate_limiter = _RequestRateLimiter(
-                interval_seconds=REQUEST_INTERVAL_SECONDS,
-                clock=monotonic,
-                sleeper=sleep,
-                progress=progress,
-            )
-            html = fetch_press_page_html(
-                args.url,
-                rate_limiter=rate_limiter,
-            )
+            network_fetcher = prepare_fetcher(clock=monotonic, sleeper=sleep, progress=progress)
+            html = network_fetcher(args.url)
             source_url = args.url
             base_url = args.url
             releases = parse_press_releases(html, base_url=base_url)

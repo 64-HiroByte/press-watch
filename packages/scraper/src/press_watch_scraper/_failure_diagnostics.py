@@ -4,19 +4,17 @@ from typing import get_args
 from urllib.error import HTTPError, URLError
 
 from ._crawl_state_manifest import CrawlStateError
-from ._url_validation import UrlValidationReason, _InvalidUrlError
-from .env_press import (
+from ._env_press_html import InvalidArchiveMonthUrlError, InvalidPressReleaseUrlError, SnapshotAccessError
+from ._env_press_http import (
     UNSAFE_REDIRECT_REASON,
-    InvalidArchiveMonthUrlError,
     InvalidFetchUrlError,
-    InvalidPressReleaseUrlError,
-    RobotsCheckError,
-    SnapshotAccessError,
     SnapshotIncompleteBodyError,
     SnapshotPartialResponseError,
     SnapshotRedirectError,
     SnapshotResponseError,
 )
+from ._robots import RobotsCheckError
+from ._url_validation import UrlValidationReason, _InvalidUrlError
 
 
 _URL_REASONS = get_args(UrlValidationReason)

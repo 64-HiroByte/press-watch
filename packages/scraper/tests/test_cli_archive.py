@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from press_watch_scraper import __main__ as cli
+from press_watch_scraper import __main__ as cli, _env_press_http
 
 from cli_test_support import (
     APRIL_RELEASE_TITLE,
@@ -44,7 +44,7 @@ class ScraperArchiveCliTest(unittest.TestCase):
 
         # URLごとに用意したHTMLを返し、実HTTP取得を避ける。
         with patch.object(
-            cli,
+            _env_press_http,
             FETCH_PRESS_PAGE_HTML_ATTR,
             side_effect=_recording_html_fetcher(html_by_url, fetched_urls),
         ):
@@ -98,7 +98,7 @@ class ScraperArchiveCliTest(unittest.TestCase):
             return html_by_url[url]
 
         with patch.object(
-            cli,
+            _env_press_http,
             FETCH_PRESS_PAGE_HTML_ATTR,
             side_effect=fetch_page,
         ):
@@ -126,7 +126,7 @@ class ScraperArchiveCliTest(unittest.TestCase):
 
         # 月別リンクが複数ある状態で、limit=1の停止理由を確認する。
         with patch.object(
-            cli,
+            _env_press_http,
             FETCH_PRESS_PAGE_HTML_ATTR,
             side_effect=lambda url, **_kwargs: html_by_url[url],
         ):
@@ -154,7 +154,7 @@ class ScraperArchiveCliTest(unittest.TestCase):
         fetched_urls: list[str] = []
 
         with patch.object(
-            cli,
+            _env_press_http,
             FETCH_PRESS_PAGE_HTML_ATTR,
             side_effect=_recording_html_fetcher(html_by_url, fetched_urls),
         ):
@@ -203,7 +203,7 @@ class ScraperArchiveCliTest(unittest.TestCase):
             )
 
             with patch.object(
-                cli,
+                _env_press_http,
                 FETCH_PRESS_PAGE_HTML_ATTR,
                 side_effect=_recording_html_fetcher(
                     html_by_url,
