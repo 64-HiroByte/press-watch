@@ -6,7 +6,7 @@ from sqlalchemy.exc import StatementError
 from sqlalchemy.orm import Session
 
 from integration_tests import test_real_snapshot as real_snapshot_test
-from press_watch_api.commands.fetch_and_save_env_press import ScraperCliRelease
+from press_watch_api.commands._scraper_cli import ScraperCliRelease
 from press_watch_api.services.press_release_save import PressReleaseSaveResult
 
 

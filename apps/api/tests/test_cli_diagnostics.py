@@ -7,9 +7,9 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
-from press_watch_api.commands import fetch_and_save_env_press as fetch
-
+from press_watch_api.commands import _cli_diagnostics, _scraper_cli, fetch_and_save_env_press as fetch
 
 from fetch_cli_subprocess_support import CLI_ENV, full_pipe
 from scraper_subprocess_support import NATIVE_STDERR_MARKER
@@ -20,7 +20,20 @@ SCRAPER_SUPPORT = Path(__file__).with_name('scraper_subprocess_support.py')
 
 
 class CliDiagnosticBoundaryTest(unittest.TestCase):
-    """子プロセスを起動して標準出力と標準エラー出力を検証"""
+    """標準出力と標準エラー出力の切り替えと診断を検証"""
+
+    def test_replace_with_devnull_closes_fd_when_dup2_fails(self) -> None:
+        """標準出力などの切り替えに失敗しても、出力を破棄するために開いたファイル記述子を閉じること"""
+        with (
+            patch.object(_cli_diagnostics.os, "open", return_value=99),
+            patch.object(_cli_diagnostics.os, "dup2", side_effect=OSError) as duplicate,
+            patch.object(_cli_diagnostics.os, "close") as close,
+        ):
+            with self.assertRaises(OSError):
+                _cli_diagnostics.replace_with_devnull(42)
+
+        duplicate.assert_called_once_with(99, 42)
+        close.assert_called_once_with(99)
 
     def test_argument_diagnostics_do_not_repeat_input(self) -> None:
         """両CLIの未認識引数を安全な診断と終了コード2で拒否すること"""
@@ -122,7 +135,7 @@ class CliDiagnosticBoundaryTest(unittest.TestCase):
 
     def test_verbose_fetch_exits_when_blocking_stderr_is_full(self) -> None:
         """実際のscraperの進捗を転送できない場合はcommitや結果出力の前に終了すること"""
-        fixture = fetch._scraper_package_dir() / 'tests/fixtures/env_press_index_sample.html'
+        fixture = _scraper_cli._scraper_package_dir() / 'tests/fixtures/env_press_index_sample.html'
         with tempfile.TemporaryDirectory() as directory:
             cache = Path(directory) / 'uv-cache'
             committed = Path(directory) / 'committed'

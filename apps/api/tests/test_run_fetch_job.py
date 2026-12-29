@@ -54,6 +54,94 @@ class JobPreparationTest(unittest.TestCase):
         spawn.assert_not_called()
         self.assertIn('prepared', output.getvalue())
 
+    def test_prepare_without_uv_stops_before_connection_setup(self) -> None:
+        """uvだけが見つからなければ依存不足を報告し、接続準備や子の起動をしないこと"""
+        self._assert_missing_dependency(uv=None, python_exists=True)
+
+    def test_prepare_without_scraper_python_stops_before_connection_setup(self) -> None:
+        """scraper用Pythonだけがなければ依存不足を報告し、接続準備や子の起動をしないこと"""
+        self._assert_missing_dependency(uv='/unused/uv', python_exists=False)
+
+    def _assert_missing_dependency(self, *, uv: str | None, python_exists: bool) -> None:
+        """探索結果を個別に差し替え、準備失敗の診断と後続処理の未実行を確認
+
+        Args:
+            uv: uvの探索結果。見つからない場合はNone
+            python_exists: scraper用Pythonの配置確認結果
+        """
+        with (
+            patch('shutil.which', return_value=uv) as which,
+            patch.object(Path, 'is_file', autospec=True, return_value=python_exists) as is_file,
+            patch.object(job, 'connection_environment') as configure,
+            patch.object(job, 'certificate_environment') as certificate,
+            patch.object(job, 'supervise') as supervise,
+            patch('subprocess.Popen') as spawn,
+            redirect_stderr(io.StringIO()) as output,
+        ):
+            code = job.main(['--prepare-only'])
+
+        self.assertEqual(code, 1)
+        self.assertEqual(output.getvalue(), 'job reason=dependencies_missing exit_code=1\n')
+        which.assert_called_once_with('uv')
+        if uv is not None:
+            root = Path(__file__).resolve().parents[3]
+            is_file.assert_called_once_with(root / 'packages/scraper/.venv/bin/python')
+        configure.assert_not_called()
+        certificate.assert_not_called()
+        supervise.assert_not_called()
+        spawn.assert_not_called()
+
+
+class JobFetchArgumentsTest(unittest.TestCase):
+    """定期取得から記事取得・保存コマンドへ渡す引数を検証"""
+
+    def test_normal_job_forwards_fetch_arguments_in_order(self) -> None:
+        """通常起動の取得条件を順序どおり渡し、取得モードで一度だけ監督すること"""
+        arguments = [
+            '--url', 'https://www.env.go.jp/press/index.html',
+            '--archive-month-limit', '6', '--known-release-months', '3', '--verbose',
+        ]
+        expected = [
+            sys.executable, '-m', 'press_watch_api.commands.fetch_and_save_env_press',
+            *arguments,
+        ]
+        with (
+            patch.object(job, 'connection_environment', return_value={}),
+            patch.object(job, 'certificate_environment'),
+            patch.dict(os.environ, {'PGSSLROOTCERT': '/unused/ca.crt'}),
+            patch.object(job, 'supervise', return_value=0) as supervise,
+            patch('subprocess.Popen') as spawn,
+        ):
+            code = job.main(arguments)
+
+        self.assertEqual(code, 0)
+        supervise.assert_called_once()
+        self.assertIs(supervise.call_args.kwargs['check_only'], False)
+        self.assertEqual(supervise.call_args.args[0], expected)
+        spawn.assert_not_called()
+
+    def test_common_argument_errors_precede_connection_setup(self) -> None:
+        """取得条件の矛盾や既知URLの対象月数の誤りを接続準備前に拒否すること"""
+        for arguments, reason in (
+            (['--from-file', 'unused', '--all-archive-months'],
+             '--from-file cannot be used with --all-archive-months.'),
+            (['--archive-month-limit', '0', '--all-archive-months'],
+             '--archive-month-limit cannot be used with --all-archive-months.'),
+            (['--known-release-months', '0'], '--known-release-months must be greater than 0.'),
+        ):
+            with (
+                self.subTest(arguments=arguments),
+                patch.object(job, 'connection_environment') as configure,
+                patch.object(job, 'supervise') as supervise,
+                redirect_stderr(io.StringIO()) as output,
+                self.assertRaises(SystemExit) as error,
+            ):
+                job.main(arguments)
+            self.assertEqual(error.exception.code, 2)
+            self.assertIn(f'error: {reason}', output.getvalue())
+            configure.assert_not_called()
+            supervise.assert_not_called()
+
 
 class InvalidPreparationTest(unittest.TestCase):
     """scraperが拒否する引数を準備段階で検出"""

@@ -13,11 +13,8 @@ from press_watch_api.commands import _cli_diagnostics, fetch_and_save_env_press
 from press_watch_api.services import (
     fixed_category_classification as classification,
 )
-from press_watch_api.commands.fetch_and_save_env_press import (
-    CollectedPressReleases,
-    ScraperCliRelease,
-    main,
-)
+from press_watch_api.commands._scraper_cli import CollectedPressReleases, ScraperCliRelease
+from press_watch_api.commands.fetch_and_save_env_press import main
 
 from api_test_constants import (
     ENV_PRESS_INDEX_URL as INDEX_URL,
@@ -665,19 +662,6 @@ class FetchAndSaveTransactionTest(unittest.TestCase):
         session.commit.assert_called_once_with()
         session.rollback.assert_not_called()
         session.close.assert_called_once_with()
-
-    def test_replace_with_devnull_closes_fd_when_dup2_fails(self) -> None:
-        """標準出力などの切り替えに失敗しても、出力を破棄するために開いたファイル記述子を閉じること"""
-        with (
-            patch.object(_cli_diagnostics.os, "open", return_value=99),
-            patch.object(_cli_diagnostics.os, "dup2", side_effect=OSError) as duplicate,
-            patch.object(_cli_diagnostics.os, "close") as close,
-        ):
-            with self.assertRaises(OSError):
-                _cli_diagnostics.replace_with_devnull(42)
-
-        duplicate.assert_called_once_with(99, 42)
-        close.assert_called_once_with(99)
 
 
 def _run_main_without_exposing_exception_chain(

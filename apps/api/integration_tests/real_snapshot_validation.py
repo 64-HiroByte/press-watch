@@ -6,7 +6,7 @@ from pathlib import Path
 
 from pydantic import ValidationError
 
-from press_watch_api.commands.fetch_and_save_env_press import ScraperCliRelease
+from press_watch_api.commands._scraper_cli import ScraperCliRelease
 from press_watch_api.services.press_release_save import to_press_release_creates
 
 
