@@ -55,6 +55,57 @@ class JobPreparationTest(unittest.TestCase):
         self.assertIn('prepared', output.getvalue())
 
 
+class JobFetchArgumentsTest(unittest.TestCase):
+    """定期取得から記事取得・保存コマンドへ渡す引数を検証"""
+
+    def test_normal_job_forwards_fetch_arguments_in_order(self) -> None:
+        """通常起動の取得条件を順序どおり渡し、取得モードで一度だけ監督すること"""
+        arguments = [
+            '--url', 'https://www.env.go.jp/press/index.html',
+            '--archive-month-limit', '6', '--known-release-months', '3', '--verbose',
+        ]
+        expected = [
+            sys.executable, '-m', 'press_watch_api.commands.fetch_and_save_env_press',
+            *arguments,
+        ]
+        with (
+            patch.object(job, 'connection_environment', return_value={}),
+            patch.object(job, 'certificate_environment'),
+            patch.dict(os.environ, {'PGSSLROOTCERT': '/unused/ca.crt'}),
+            patch.object(job, 'supervise', return_value=0) as supervise,
+            patch('subprocess.Popen') as spawn,
+        ):
+            code = job.main(arguments)
+
+        self.assertEqual(code, 0)
+        supervise.assert_called_once()
+        self.assertIs(supervise.call_args.kwargs['check_only'], False)
+        self.assertEqual(supervise.call_args.args[0], expected)
+        spawn.assert_not_called()
+
+    def test_common_argument_errors_precede_connection_setup(self) -> None:
+        """取得条件の矛盾や既知URLの対象月数の誤りを接続準備前に拒否すること"""
+        for arguments, reason in (
+            (['--from-file', 'unused', '--all-archive-months'],
+             '--from-file cannot be used with --all-archive-months.'),
+            (['--archive-month-limit', '0', '--all-archive-months'],
+             '--archive-month-limit cannot be used with --all-archive-months.'),
+            (['--known-release-months', '0'], '--known-release-months must be greater than 0.'),
+        ):
+            with (
+                self.subTest(arguments=arguments),
+                patch.object(job, 'connection_environment') as configure,
+                patch.object(job, 'supervise') as supervise,
+                redirect_stderr(io.StringIO()) as output,
+                self.assertRaises(SystemExit) as error,
+            ):
+                job.main(arguments)
+            self.assertEqual(error.exception.code, 2)
+            self.assertIn(f'error: {reason}', output.getvalue())
+            configure.assert_not_called()
+            supervise.assert_not_called()
+
+
 class InvalidPreparationTest(unittest.TestCase):
     """scraperが拒否する引数を準備段階で検出"""
 

@@ -24,6 +24,7 @@ from ._cli_diagnostics import (
     replace_with_devnull,
     write_nonblocking,
 )
+from ._fetch_arguments import build_fetch_parser, validate_fetch_args
 
 LOCK_KEY = 0x5052455353574154
 PR_SET_CHILD_SUBREAPER = 36
@@ -426,9 +427,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         expected_identity = (options.expected_db_user, options.expected_db_name)
     elif options.expected_db_user is not None or options.expected_db_name is not None:
         parser.reject('identity expectations require --check-db-only')
-    fetch_parser = fetch._build_parser(error_output)
+    fetch_parser = build_fetch_parser(error_output)
     args = fetch_parser.parse_args(rest)
-    fetch._validate_args(fetch_parser, args)
+    validate_fetch_args(fetch_parser, args)
     if args.archive_month_limit is not None and args.archive_month_limit < 0:
         fetch_parser.reject('--archive-month-limit must be greater than or equal to 0.')
     if (
