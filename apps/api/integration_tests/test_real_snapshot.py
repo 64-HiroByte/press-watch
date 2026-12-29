@@ -12,21 +12,23 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from integration_tests.database import prepare_test_database
+from integration_tests.real_snapshot_execution_support import (
+    _assert_item_count,
+    _assert_source_url_order,
+    _commit_without_exposing_snapshot,
+    _save_without_exposing_snapshot,
+    _timed_get,
+)
 from integration_tests.run_real_snapshot import (
     REAL_SNAPSHOT_PATH_ENV,
     SNAPSHOT_20261222_SHA256_ENV,
     load_real_snapshot,
 )
 from integration_tests.sql_statement_counter import count_save_sql_statements
-from press_watch_api.commands._scraper_cli import ScraperCliRelease
 from press_watch_api.dependencies import get_db_session
 from press_watch_api.main import app
 from press_watch_api.services.fixed_category_csv import load_fixed_category_seed
 from press_watch_api.services.fixed_category_seed import seed_fixed_categories
-from press_watch_api.services.press_release_save import (
-    PressReleaseSaveResult,
-    save_press_releases,
-)
 from request_rate_limit_test_support import RATE_LIMIT_DEPENDENCY_OVERRIDE
 
 
@@ -317,89 +319,6 @@ def _fetched_at_mismatches(session: Session, expected: datetime) -> int:
         text("select count(*) from press_releases where fetched_at != :expected"),
         {"expected": expected},
     ).scalar_one()
-
-
-def _save_without_exposing_snapshot(
-    session: Session,
-    releases: tuple[ScraperCliRelease, ...],
-    *,
-    fetched_at: datetime,
-    phase: str,
-) -> PressReleaseSaveResult:
-    """失敗時にスナップショットの値を表示せず保存する"""
-
-    try:
-        result = save_press_releases(
-            session,
-            releases,
-            fetched_at=fetched_at,
-        )
-    except Exception as error:
-        raise AssertionError(
-            f"{phase}に失敗しました: {type(error).__name__}"
-        ) from None
-
-    return result
-
-
-def _commit_without_exposing_snapshot(
-    session: Session,
-    *,
-    phase: str,
-) -> None:
-    """失敗時にDB例外の詳細を表示せず保存結果をcommit"""
-
-    try:
-        session.commit()
-    except Exception as error:
-        raise AssertionError(
-            f"{phase}のcommitに失敗しました: {type(error).__name__}"
-        ) from None
-
-
-def _assert_source_url_order(
-    actual: list[str],
-    expected: list[str],
-    *,
-    context: str,
-) -> None:
-    """不一致時にURLを表示せず順序を検証する"""
-
-    if actual != expected:
-        raise AssertionError(
-            f"{context}のsource_url順が一致しません。"
-        )
-
-
-def _assert_item_count(
-    items: list[object],
-    expected_count: int,
-    *,
-    context: str,
-) -> None:
-    """不一致時にitem本文を表示せず件数を検証する"""
-
-    if len(items) != expected_count:
-        raise AssertionError(
-            f"{context}のitems件数が一致しません。"
-        )
-
-
-def _timed_get(
-    client: TestClient,
-    path: str,
-    *,
-    params: dict[str, object] | None = None,
-    context: str,
-):
-    started_at = perf_counter()
-    try:
-        response = client.get(path, params=params)
-    except Exception as error:
-        raise AssertionError(
-            f"{context}に失敗しました: {type(error).__name__}"
-        ) from None
-    return response, perf_counter() - started_at
 
 
 if __name__ == "__main__":
