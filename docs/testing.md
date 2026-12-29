@@ -1351,14 +1351,24 @@ SIGTERM・SIGHUPによる手順用Pythonの終了でも、専用API・DBの停�
 月別巡回を指定して0ページだった場合は保存前に失敗し、正常な新着0件とファイル入力は許容する。
 
 各コード例はリポジトリルートから開始する。
+準備成功のテストは `packages/scraper/.venv/bin/python` の存在を確認するため、先にscraperの依存を同期する。
+以下は通常の開発環境向けで、依存の同期やテストに失敗した時点で停止する。
+オフラインで実行する場合は、診断テストが起動する子のuvにも、依存とPythonのダウンロードを禁止する設定が必要になる。
 
 ```bash
-(cd apps/api
+(
+set -e
+(cd packages/scraper && uv sync --locked)
+cd apps/api
 PYTHONPATH=src uv run --locked --no-env-file python -m unittest discover -s tests -p 'test_run_fetch_job.py'
 PYTHONPATH=src uv run --locked --no-env-file python -m unittest discover -s tests -p 'test_cli_diagnostics.py'
 PYTHONPATH=src uv run --locked --no-env-file python -m unittest discover -s tests -p 'test_job_tls.py'
-PYTHONPATH=src uv run --locked --no-env-file python -m press_watch_api.commands.run_fetch_job --prepare-only --archive-month-limit 6)
+PYTHONPATH=src uv run --locked --no-env-file python -m press_watch_api.commands.run_fetch_job --prepare-only --archive-month-limit 6
+)
 ```
+
+`--prepare-only` はDB接続や記事取得を開始せず、uvとscraper用Pythonの配置、DBドライバーの存在、記事取得・保存コマンドの読み込みを確認する。
+保存用DTOに必要なPydanticが見つからない場合は、標準エラー出力に `job reason=dependencies_missing exit_code=1` だけを出して終了コード1を返す。
 
 [接続設定の単体テスト](../apps/api/tests/test_job_tls.py)では、[定期取得の接続設定](../apps/api/src/press_watch_api/commands/_job_connection.py)がDirect接続用URLとCAを検証し、親のlibpq設定とロック用FDを除いて接続・SQL待ち時間を設定することを確認する。
 [一時CAの配置処理](../apps/api/src/press_watch_api/db_tls.py)については、正常終了時と例外時のファイル削除と環境変数の復元を確認する。
