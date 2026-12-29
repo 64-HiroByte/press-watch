@@ -416,12 +416,26 @@ Phase 6-11では実APIの連続操作と応答制御の自動確認を実施し�
 
 ### API 側の配置方針
 
+一覧API、記事の取得・保存、固定カテゴリの管理に関わる主なファイルを抜粋する。
+
 ```text
 apps/api/src/press_watch_api/
 ├── config.py
 ├── db.py
+├── db_tls.py
 ├── dependencies.py
 ├── http_errors.py
+├── commands/
+│   ├── fetch_and_save_env_press.py
+│   ├── run_fetch_job.py
+│   ├── _fetch_arguments.py
+│   ├── _scraper_cli.py
+│   ├── _scraper_process.py
+│   ├── _job_connection.py
+│   ├── _job_lock.py
+│   ├── _job_supervisor.py
+│   ├── seed_fixed_categories.py
+│   └── reclassify_fixed_categories.py
 ├── models/
 │   ├── fixed_category.py
 │   └── press_release.py
@@ -431,21 +445,31 @@ apps/api/src/press_watch_api/
 ├── schemas/
 │   ├── error.py
 │   ├── fixed_category.py
-│   └── press_release.py
+│   ├── press_release.py
+│   └── press_release_create.py
 ├── repositories/
 │   ├── fixed_category.py
 │   └── press_release.py
 └── services/
+    ├── fixed_category_csv.py
+    ├── fixed_category_seed.py
+    ├── fixed_category_classification.py
+    ├── fixed_category_reclassification.py
+    ├── known_release_urls.py
     └── press_release_save.py
 ```
 
+- `commands/` には手動取得・定期取得・固定カテゴリ管理のCLIを置く。
+  取得条件は `_fetch_arguments.py` で共有し、scraperの起動準備と入出力は `_scraper_cli.py`、子プロセスの制御は `_scraper_process.py` が担う。
+  定期取得ではDB接続設定、ロック保持、プロセス監督を分け、`run_fetch_job.py` が一時CAの後始末後に最終結果を報告する。
 - `models/`: SQLAlchemy model を置く
 - `dependencies.py`: HTTPリクエストごとのDB Sessionの生成と終了を扱う
 - `http_errors.py`: DB関連例外のHTTP応答への変換、固定診断の出力、読み取りAPIで共有するOpenAPIエラー応答定義を扱う
 - `routers/`: FastAPIのpath operationとAPIレスポンスの組み立てを置く
-- `schemas/`: Pydantic schema / DTO を置く
+- `schemas/` では、一覧APIの応答を `press_release.py`、保存用DTOと入力の正規化を `press_release_create.py` に分ける。
 - `repositories/`: DB操作を置く
-- `services/`: scraper 取得結果から保存用 schema への変換や repository 呼び出しを置く
+- `services/` では、差分取得に使う既知URLの取得と、取得結果の保存・新規記事の分類を分ける。
+  固定カテゴリの初期登録とタイトル分類は `fixed_category_csv.py` でCSVの読み込みと検証を共有し、DBとの照合はそれぞれの用途に合わせて行う。
 
 ### SQLModel の扱い
 
