@@ -532,39 +532,39 @@ READMEと構成図に分割後の構成を反映できるよう、Phase 9の仕�
 
 - [x] 責務分割計画を文書化し、6グループ・16変更単位の進捗管理を整備する
 
-### グループ1　URL・診断・巡回状態
+### グループ1 URL・診断・巡回状態
 
-- [x] 1　[scraperのURL検証を独立させる](python-refactoring.md#1-url検証)
-- [x] 2a　[失敗理由の判定を集約する](python-refactoring.md#2a-失敗理由の判定)
-- [x] 2b　[巡回状態の保存・読込みを集約する](python-refactoring.md#2b-巡回状態の保存と読込み)
+- [x] 1 [scraperのURL検証を独立させる](python-refactoring.md#1-url検証)
+- [x] 2a [失敗理由の判定を集約する](python-refactoring.md#2a-失敗理由の判定)
+- [x] 2b [巡回状態の保存・読込みを集約する](python-refactoring.md#2b-巡回状態の保存と読込み)
 
-### グループ2　scraper
+### グループ2 scraper
 
-- [x] 3　[HTML解析を独立させる](python-refactoring.md#3-html解析)
-- [x] 4　[HTTP取得と取得準備を独立させる](python-refactoring.md#4-http取得と取得準備)
-- [x] 5　[CLI引数の検証を独立させる](python-refactoring.md#5-cli引数検証)
+- [x] 3 [HTML解析を独立させる](python-refactoring.md#3-html解析)
+- [x] 4 [HTTP取得と取得準備を独立させる](python-refactoring.md#4-http取得と取得準備)
+- [x] 5 [CLI引数の検証を独立させる](python-refactoring.md#5-cli引数検証)
 
-### グループ3　APIサービス・DTO
+### グループ3 APIサービス・DTO
 
-- [x] 6　[固定カテゴリCSVの読込みと検証を独立させる](python-refactoring.md#6-固定カテゴリcsv)
-- [x] 7　[保存DTOを独立させる](python-refactoring.md#7-保存dto)
-- [x] 8　[既知URL取得を独立させる](python-refactoring.md#8-既知url取得)
+- [x] 6 [固定カテゴリCSVの読込みと検証を独立させる](python-refactoring.md#6-固定カテゴリcsv)
+- [x] 7 [保存DTOを独立させる](python-refactoring.md#7-保存dto)
+- [x] 8 [既知URL取得を独立させる](python-refactoring.md#8-既知url取得)
 
-### グループ4　API取得コマンド
+### グループ4 API取得コマンド
 
-- [ ] 9　[共通取得引数の定義と検証を集約する](python-refactoring.md#9-共通取得引数)
-- [ ] 10　[scraper CLI連携を独立させる](python-refactoring.md#10-scraper-cli連携)
+- [ ] 9 [共通取得引数の定義と検証を集約する](python-refactoring.md#9-共通取得引数)
+- [ ] 10 [scraper CLI連携を独立させる](python-refactoring.md#10-scraper-cli連携)
 
-### グループ5　定期取得
+### グループ5 定期取得
 
-- [ ] 11　[DB接続設定を独立させる](python-refactoring.md#11-db接続設定)
-- [ ] 12　[DBロック保持を独立させる](python-refactoring.md#12-dbロック保持)
-- [ ] 13a　[プロセス監督を独立させる](python-refactoring.md#13a-プロセス監督)
-- [ ] 13b　[一時CAの後始末失敗時の二重報告を修正する](python-refactoring.md#13b-二重報告の修正)
+- [ ] 11 [DB接続設定を独立させる](python-refactoring.md#11-db接続設定)
+- [ ] 12 [DBロック保持を独立させる](python-refactoring.md#12-dbロック保持)
+- [ ] 13a [プロセス監督を独立させる](python-refactoring.md#13a-プロセス監督)
+- [ ] 13b [一時CAの後始末失敗時の二重報告を修正する](python-refactoring.md#13b-二重報告の修正)
 
-### グループ6　実データ検証補助
+### グループ6 実データ検証補助
 
-- [ ] 14　[実データ検証の情報保護用の補助関数を独立させる](python-refactoring.md#14-実データ検証の情報保護)
+- [ ] 14 [実データ検証の情報保護用の補助関数を独立させる](python-refactoring.md#14-実データ検証の情報保護)
 
 ### 運用見直し・全体確認・統合
 
