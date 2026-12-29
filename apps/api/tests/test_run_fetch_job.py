@@ -5,15 +5,16 @@ import io
 import os
 from pathlib import Path
 import signal
+import socket
 import subprocess
 import sys
 import tempfile
 import time
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
-from unittest.mock import MagicMock, call, patch
+from unittest.mock import ANY, MagicMock, call, patch
 
-from press_watch_api.commands import _job_lock, run_fetch_job as job
+from press_watch_api.commands import _job_lock, _job_supervisor, run_fetch_job as job
 
 from fetch_cli_subprocess_support import CLI_ENV, RESULT_MARKER, full_pipe
 
@@ -256,7 +257,7 @@ class JobFailureReportingTest(unittest.TestCase):
             lock.poll.return_value = status
             with (
                 self.subTest(receives=receives),
-                patch.object(job.socket, 'socketpair', return_value=(parent, child)),
+                patch.object(_job_supervisor.socket, 'socketpair', return_value=(parent, child)),
                 patch.object(subprocess, 'Popen', return_value=lock) as spawn,
                 redirect_stderr(io.StringIO()) as stderr,
             ):
@@ -437,22 +438,91 @@ class DiagnosticIdentityTest(unittest.TestCase):
             self.assertEqual(job.main(['--lock-worker', *expected]), 1)
         worker.assert_called_once_with(expected)
 
-    def test_supervisor_sends_expectations_to_child_command(self) -> None:
-        """ロール名とDB名をロック保持プロセスに渡し、起動失敗時は取得を開始しないこと"""
-        expected = ('presswatch_fetch_writer', 'postgres')
-        with (
-            patch('subprocess.Popen', side_effect=OSError) as spawn,
-            redirect_stderr(io.StringIO()),
+
+class SupervisorContractTest(unittest.TestCase):
+    """模擬プロセスでOS共通の起動条件と終了報告を検証"""
+
+    def test_default_lock_command_for_fetch_and_database_check(self) -> None:
+        """通常取得とDB診断の起動引数を照合し、ロック保持プロセスの起動失敗時は取得しないこと"""
+        prefix = [sys.executable, '-m', 'press_watch_api.commands.run_fetch_job', '--lock-worker']
+        for identity, expected in (
+            (None, prefix),
+            (('writer', 'example'), [*prefix, 'writer', 'example']),
         ):
-            code = job.supervise(
-                ['unused-fetch-command'], {},
-                check_only=True, expected_identity=expected,
-            )
-        self.assertEqual(code, 1)
-        spawn.assert_called_once()
-        self.assertEqual(
-            spawn.call_args.args[0][-3:], ['--lock-worker', *expected],
-        )
+            with (
+                self.subTest(identity=identity),
+                patch('subprocess.Popen', side_effect=OSError) as spawn,
+                redirect_stderr(io.StringIO()) as stderr,
+            ):
+                code = job.supervise(
+                    ['unused-fetch-command'], {},
+                    check_only=identity is not None, expected_identity=identity,
+                )
+                spawn.assert_called_once()
+                self.assertEqual(spawn.call_args.args[0], expected)
+                self.assertEqual(code, 1)
+                self.assertEqual(
+                    stderr.getvalue(), 'job reason=supervisor_failed_save_state_unknown exit_code=1\n',
+                )
+
+    def test_report_follows_lock_cleanup(self) -> None:
+        """取得終了後に残った子孫を回収してから解放を要求し、解放結果を含めて一度だけ報告すること"""
+        for status, release, expected, reason in (
+            (0, 0, 0, 'completed'),
+            (1, 0, 1, 'acquisition_failed_save_state_unknown'),
+            (0, 1, 1, 'lock_cleanup_failed_save_state_unknown'),
+        ):
+            parent, child = MagicMock(), MagicMock()
+            parent.recv.return_value = b'locked'
+            child.fileno.return_value = 10
+            lock = MagicMock(returncode=None)
+            lock.poll.return_value = None
+
+            def wait_for_release(*, timeout: float) -> int:
+                """終了を待った時点でロック保持プロセスの終了コードを確定
+
+                Args:
+                    timeout: 解放を待てる秒数
+
+                Returns:
+                    模擬した解放処理の終了コード
+                """
+                lock.returncode = release
+                return release
+
+            lock.wait.side_effect = wait_for_release
+            worker = MagicMock(returncode=status)
+            worker.poll.return_value = status
+            events = MagicMock()
+            events.attach_mock(parent.send, 'send')
+            events.attach_mock(lock.wait, 'wait')
+            with (
+                self.subTest(status=status, release=release),
+                patch.object(_job_supervisor.socket, 'socketpair', return_value=(parent, child)),
+                patch('subprocess.Popen', side_effect=[lock, worker]) as spawn,
+                patch.object(_job_supervisor, '_signal_group'),
+                # 猶予を0秒にし、強制終了後の再確認で最後の子孫が消える状況を作る。
+                patch.object(_job_supervisor, '_group_alive', side_effect=[True, True, False]) as alive,
+                redirect_stderr(io.StringIO()) as stderr,
+                patch.object(job, '_report', wraps=job._report) as report,
+            ):
+                events.attach_mock(alive, 'alive')
+                events.attach_mock(report, 'report')
+                code = job.supervise(['fetch'], {'PRESSWATCH_LOCK_FD': 'stale'}, grace=0)
+                self.assertEqual(spawn.call_count, 2)
+                lock_options = spawn.call_args_list[0].kwargs
+                self.assertEqual(lock_options['pass_fds'], (10,))
+                self.assertEqual(lock_options['env']['PRESSWATCH_LOCK_FD'], '10')
+                self.assertNotIn('PRESSWATCH_LOCK_FD', spawn.call_args.kwargs['env'])
+                self.assertEqual(
+                    events.mock_calls,
+                    [
+                        call.alive(worker), call.alive(worker), call.alive(worker),
+                        call.send(b'stop'), call.wait(timeout=ANY), call.report(reason, expected),
+                    ],
+                )
+                self.assertEqual(code, expected)
+                self.assertEqual(stderr.getvalue(), f'job reason={reason} exit_code={expected}\n')
 
 
 @unittest.skipUnless(sys.platform == 'linux', 'プロセス群とsubreaperは本番と同じLinuxで検証')
@@ -594,7 +664,7 @@ class SupervisorTest(unittest.TestCase):
         """SIGTERMを無視する取得プロセスとその子プロセスを、ロックの解放要求前に回収すること"""
         with tempfile.TemporaryDirectory() as directory:
             marker = Path(directory) / 'worker-pids'
-            parent, child = job.socket.socketpair(type=job.socket.SOCK_DGRAM)
+            parent, child = socket.socketpair(type=socket.SOCK_DGRAM)
             channel = MagicMock(wraps=parent)
             reaped_at_release: set[int] = set()
 
@@ -617,7 +687,7 @@ class SupervisorTest(unittest.TestCase):
 
             channel.send.side_effect = send
             with (
-                patch.object(job.socket, 'socketpair', return_value=(channel, child)),
+                patch.object(_job_supervisor.socket, 'socketpair', return_value=(channel, child)),
                 redirect_stderr(io.StringIO()),
             ):
                 code = job.supervise(
