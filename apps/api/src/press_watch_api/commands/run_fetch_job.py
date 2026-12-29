@@ -48,6 +48,24 @@ def _report(reason: str, code: int) -> None:
         pass
 
 
+def _default_lock_command(expected_identity: tuple[str, str] | None) -> list[str]:
+    """定期取得管理コマンドをロック保持モードで起動する引数を組み立て
+
+    Args:
+        expected_identity: 診断時に照合するロール名とDB名。通常取得時はNone
+
+    Returns:
+        照合条件を含むロック保持プロセスの起動コマンド
+    """
+    return [
+        sys.executable,
+        '-m',
+        'press_watch_api.commands.run_fetch_job',
+        '--lock-worker',
+        *(expected_identity or ()),
+    ]
+
+
 def supervise(
     command: Sequence[str],
     environment: Mapping[str, str],
@@ -74,17 +92,10 @@ def supervise(
     Returns:
         取得成功0、競合3、期限124、signal130/143、その他の異常1
     """
-    lock_worker_command = lock_command or [
-        sys.executable,
-        '-m',
-        'press_watch_api.commands.run_fetch_job',
-        '--lock-worker',
-        *(expected_identity or ()),
-    ]
     reason, code = supervise_processes(
         command,
         environment,
-        lock_command=lock_worker_command,
+        lock_command=lock_command or _default_lock_command(expected_identity),
         timeout=timeout,
         grace=grace,
         heartbeat_timeout=heartbeat_timeout,
@@ -96,6 +107,8 @@ def supervise(
 
 def main(argv: Sequence[str] | None = None) -> int:
     """指定された引数に応じて、準備、DB接続の確認、記事の取得のいずれかを実行
+
+    接続確認・記事取得では、一時CAの後始末後に最終結果を報告する。
 
     Args:
         argv: プログラム名を除くCLI引数
@@ -160,18 +173,19 @@ def main(argv: Sequence[str] | None = None) -> int:
                 fetch_command = [
                     sys.executable, '-m', 'press_watch_api.commands.fetch_and_save_env_press', *rest,
                 ]
-                return supervise(
+                reason, code = supervise_processes(
                     fetch_command,
-                    env, check_only=options.check_db_only,
-                    expected_identity=expected_identity,
+                    env,
+                    lock_command=_default_lock_command(expected_identity),
+                    check_only=options.check_db_only,
                     timeout=max(0, RUN_SECONDS - (time.monotonic() - started)),
                 )
             except Exception:
-                reason = SUPERVISOR_FAILURE_REASON
+                reason, code = SUPERVISOR_FAILURE_REASON, 1
     except Exception:
-        reason = 'configuration_failed'
-    _report(reason, 1)
-    return 1
+        reason, code = 'configuration_failed', 1
+    _report(reason, code)
+    return code
 
 
 if __name__ == '__main__':

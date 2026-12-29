@@ -1357,6 +1357,8 @@ PYTHONPATH=src uv run --locked --no-env-file python -m press_watch_api.commands.
 接続主体が異なる場合にロックを取らないこと、取得SQLの引数が旧版の固定値 `0x5052455353574154` と一致すること、同じ接続での死活確認、競合・失敗の通知と終了時の解放を確認する。
 OS共通の `SupervisorContractTest` では、通常取得とDB診断の両方でロック保持プロセスの起動引数全体を照合する。
 [監督処理](../apps/api/src/press_watch_api/commands/_job_supervisor.py)が取得とロック解放の成否を反映し、[定期取得管理コマンド](../apps/api/src/press_watch_api/commands/run_fetch_job.py)の `supervise()` が解放処理後に一度だけ結果を報告して終了コードを返すことを確認する。
+通常の `main()` では監督成功後、一時CAの後始末が完了するまで終了報告が出ないことを確認する。
+後始末の成功時は成功報告1件と終了コード0、失敗時は失敗報告1件と終了コード1を確認する。
 ロック保持プロセスを模擬し、競合見送り、時間切れ、応答停止、SIGTERM時の終了順序、出力詰まりも確認する。
 実際のPostgreSQL advisory lock、TLS handshake、保存ロールの実効権限、RailwayのSIGTERM・Cronは別の統合・実環境確認が必要となる。
 APIでは、CA証明書を省略できること、空の値を拒否すること、処理後に元の設定へ戻ることを確認する。
