@@ -11,9 +11,6 @@ import subprocess
 import sys
 import time
 
-from sqlalchemy.engine import make_url
-
-from press_watch_api.config import DATABASE_URL_ENV
 from press_watch_api.db_tls import certificate_environment
 
 from ._cli_diagnostics import (
@@ -24,68 +21,15 @@ from ._cli_diagnostics import (
     write_nonblocking,
 )
 from ._fetch_arguments import build_fetch_parser, validate_fetch_args
+from ._job_connection import connection_environment
+from ._job_lock import HEARTBEAT_SECONDS, lock_worker
 from ._scraper_cli import scraper_is_ready
 
-LOCK_KEY = 0x5052455353574154
 PR_SET_CHILD_SUBREAPER = 36
-HEARTBEAT_SECONDS = 5
 RESPONSE_SECONDS = 5
 RUN_SECONDS = 1800
 GRACE_SECONDS = 15
 SUPERVISOR_FAILURE_REASON = 'supervisor_failed_save_state_unknown'
-
-
-def connection_environment(environment: Mapping[str, str]) -> dict[str, str]:
-    """対象URLのTLSを検証し、親プロセスのlibpq設定を取り除いた接続環境を生成
-
-    Args:
-        environment: 明示された対象URLとCAを含む継承元環境
-
-    Returns:
-        対象URL、CA、接続待ち・SQL待ちの上限を設定した子プロセス環境
-
-    Raises:
-        ValueError: CAまたはDirect接続用URLの形式・接続情報・TLS指定が不適切な場合
-    """
-    if not environment.get('PRESSWATCH_DB_CA_CERT', '').strip():
-        raise ValueError('job CA is required')
-
-    invalid_url_message = 'job requires a Direct URL with only sslmode=verify-full'
-    database_url = environment.get(DATABASE_URL_ENV, '')
-    try:
-        url = make_url(database_url)
-    except Exception:
-        url = None
-    if url is None:
-        raise ValueError(invalid_url_message)
-
-    if url.drivername not in ('postgresql', 'postgresql+psycopg'):
-        raise ValueError(invalid_url_message)
-
-    host = url.host
-    if not host or host.startswith(('/', '@')) or ',' in host or 'pooler' in host.lower():
-        raise ValueError(invalid_url_message)
-
-    if not (url.username and url.password and url.database):
-        raise ValueError(invalid_url_message)
-
-    if set(url.query) != {'sslmode'} or url.query['sslmode'] != 'verify-full':
-        raise ValueError(invalid_url_message)
-
-    env = {
-        key: value
-        for key, value in environment.items()
-        if not key.startswith('PG')
-        and key not in (DATABASE_URL_ENV, 'PRESSWATCH_LOCK_FD')
-    }
-    url = url.set(drivername='postgresql+psycopg').update_query_dict(
-        {
-            'connect_timeout': '5',
-            'options': '-c statement_timeout=30000 -c lock_timeout=5000',
-        }
-    )
-    env[DATABASE_URL_ENV] = url.render_as_string(hide_password=False)
-    return env
 
 
 def _report(reason: str, code: int) -> None:
@@ -105,71 +49,6 @@ def _report(reason: str, code: int) -> None:
         write_nonblocking(sys.stderr.fileno(), message)
     except (OSError, ValueError):
         pass
-
-
-def _lock_worker(expected_identity: tuple[str, str] | None = None) -> int:
-    """同じDB接続でロックを保持し、定期的に接続を確認する子プロセス
-
-    Args:
-        expected_identity: 診断時に照合するロール名・DB名、取得時はNone
-
-    Returns:
-        正常な解放は0、接続主体の不一致・接続・監視エラーは1
-    """
-    import psycopg
-
-    channel = None
-    try:
-        fd = int(os.environ['PRESSWATCH_LOCK_FD'])
-        if fd < 3:
-            return 1
-        channel = socket.socket(fileno=fd)
-        channel.settimeout(HEARTBEAT_SECONDS)
-        url = make_url(os.environ[DATABASE_URL_ENV])
-        with psycopg.connect(
-            host=url.host,
-            port=url.port or 5432,
-            dbname=url.database,
-            user=url.username,
-            password=url.password,
-            sslmode='verify-full',
-            sslrootcert=os.environ['PGSSLROOTCERT'],
-            connect_timeout=5,
-            options='-c statement_timeout=5000 -c lock_timeout=5000',
-            autocommit=True,
-        ) as connection:
-            if expected_identity is not None:
-                actual = connection.execute(
-                    'SELECT current_user, current_database()',
-                ).fetchone()
-                if actual != expected_identity:
-                    channel.send(b'failed')
-                    return 1
-            locked = connection.execute(
-                'SELECT pg_try_advisory_lock(%s)',
-                (LOCK_KEY,),
-            ).fetchone()[0]
-            channel.send(b'locked' if locked else b'conflict')
-            if not locked:
-                return 0
-            while True:
-                try:
-                    message = channel.recv(100)
-                    if message == b'stop' or not message:
-                        return 0
-                except TimeoutError:
-                    connection.execute('SELECT 1').fetchone()
-                    channel.send(b'alive')
-    except Exception:
-        try:
-            if channel is not None:
-                channel.send(b'failed')
-        except OSError:
-            pass
-        return 1
-    finally:
-        if channel is not None:
-            channel.close()
 
 
 def _signal_group(process: subprocess.Popen, number: int) -> None:
@@ -406,7 +285,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         if len(arguments) not in (1, 3):
             return 2
         expected = (arguments[1], arguments[2]) if len(arguments) == 3 else None
-        return _lock_worker(expected)
+        return lock_worker(expected)
     error_output = sys.stderr
     if error_output is not None and not isinstance(error_output, io.StringIO):
         error_output = _DiagnosticStream(error_output.fileno())
