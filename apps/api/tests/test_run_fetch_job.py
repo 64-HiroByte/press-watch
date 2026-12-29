@@ -56,6 +56,24 @@ class JobPreparationTest(unittest.TestCase):
         spawn.assert_not_called()
         self.assertIn('prepared', output.getvalue())
 
+    def test_prepare_without_pydantic_reports_missing_dependency(self) -> None:
+        """取得本体がPydanticを読み込めない場合は準備を失敗させ、固定の診断だけを出すこと"""
+        result = subprocess.run(
+            [
+                sys.executable, '-B', '-c',
+                'import sys\n'
+                'sys.modules["pydantic"] = None\n'
+                'from press_watch_api.commands.run_fetch_job import main\n'
+                'raise SystemExit(main())',
+                '--prepare-only', '--archive-month-limit', '6',
+            ],
+            env={**CLI_ENV, 'PATH': os.environ['PATH']},
+            capture_output=True, text=True, timeout=10,
+        )
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stdout, '')
+        self.assertEqual(result.stderr, 'job reason=dependencies_missing exit_code=1\n')
+
     def test_prepare_without_uv_stops_before_connection_setup(self) -> None:
         """uvだけが見つからなければ依存不足を報告し、接続準備や子の起動をしないこと"""
         self._assert_missing_dependency(uv=None, python_exists=True)

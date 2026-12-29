@@ -29,6 +29,26 @@ from ._job_supervisor import (
 from ._scraper_cli import scraper_is_ready
 
 
+FETCH_MODULE = 'press_watch_api.commands.fetch_and_save_env_press'
+
+
+def _dependencies_ready() -> bool:
+    """DBドライバー、取得コマンドの依存、scraperの起動環境を接続せずに確認
+
+    Returns:
+        必要なモジュールが見つかり、取得コマンドを読み込めてscraperの配置が整っていればTrue
+    """
+    if not all(importlib.util.find_spec(name) for name in ('psycopg', 'sqlalchemy')):
+        return False
+    if not scraper_is_ready():
+        return False
+    try:
+        importlib.import_module(FETCH_MODULE)
+    except (ImportError, OSError):
+        return False
+    return True
+
+
 def _report(reason: str, code: int) -> None:
     """停止処理を遅らせないよう、stderrの空きを待たずに終了理由と終了コードを出力
 
@@ -155,11 +175,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     ):
         fetch_parser.reject('--from-file cannot be used with --archive-month-limit.')
     if options.prepare_only:
-        required_modules = ('psycopg', 'sqlalchemy')
-        if (
-            not all(importlib.util.find_spec(name) for name in required_modules)
-            or not scraper_is_ready()
-        ):
+        if not _dependencies_ready():
             _report('dependencies_missing', 1)
             return 1
         _report('prepared acquisition=false', 0)
@@ -170,9 +186,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         with certificate_environment():
             env['PGSSLROOTCERT'] = os.environ['PGSSLROOTCERT']
             try:
-                fetch_command = [
-                    sys.executable, '-m', 'press_watch_api.commands.fetch_and_save_env_press', *rest,
-                ]
+                fetch_command = [sys.executable, '-m', FETCH_MODULE, *rest]
                 reason, code = supervise_processes(
                     fetch_command,
                     env,
