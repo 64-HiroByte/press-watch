@@ -557,8 +557,8 @@ READMEと構成図に分割後の構成を反映できるよう、Phase 9の仕�
 
 ### グループ5 定期取得
 
-- [ ] 11 [DB接続設定を独立させる](python-refactoring.md#11-db接続設定)
-- [ ] 12 [DBロック保持を独立させる](python-refactoring.md#12-dbロック保持)
+- [x] 11 [DB接続設定を独立させる](python-refactoring.md#11-db接続設定)
+- [x] 12 [DBロック保持を独立させる](python-refactoring.md#12-dbロック保持)
 - [ ] 13a [プロセス監督を独立させる](python-refactoring.md#13a-プロセス監督)
 - [ ] 13b [一時CAの後始末失敗時の二重報告を修正する](python-refactoring.md#13b-二重報告の修正)
 
