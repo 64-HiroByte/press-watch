@@ -552,8 +552,8 @@ READMEと構成図に分割後の構成を反映できるよう、Phase 9の仕�
 
 ### グループ4 API取得コマンド
 
-- [ ] 9 [共通取得引数の定義と検証を集約する](python-refactoring.md#9-共通取得引数)
-- [ ] 10 [scraper CLI連携を独立させる](python-refactoring.md#10-scraper-cli連携)
+- [x] 9 [共通取得引数の定義と検証を集約する](python-refactoring.md#9-共通取得引数)
+- [x] 10 [scraper CLI連携を独立させる](python-refactoring.md#10-scraper-cli連携)
 
 ### グループ5 定期取得
 
