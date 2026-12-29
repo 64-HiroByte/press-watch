@@ -3,52 +3,33 @@
 from datetime import date
 import io
 import json
-import os
 import subprocess
 from pathlib import Path
-import sys
 import tempfile
 import threading
 import time
 import unittest
 from unittest.mock import MagicMock, Mock, patch
 
-from press_watch_api.commands import _scraper_process, fetch_and_save_env_press
-from press_watch_api.services import (
-    fixed_category_classification as classification,
-)
-from press_watch_api.commands.fetch_and_save_env_press import (
+from press_watch_api.commands import _scraper_cli, _scraper_process, fetch_and_save_env_press
+from press_watch_api.commands._scraper_cli import (
     _parse_scraper_snapshot,
     _scraper_command,
     _scraper_env,
-    main,
+    collect_releases_from_scraper_cli,
 )
+from press_watch_api.commands.fetch_and_save_env_press import main
 
 from api_test_constants import (
     ENV_PRESS_INDEX_URL as INDEX_URL,
     ENV_PRESS_RELEASE_URL_1 as SOURCE_URL_1,
     ENV_PRESS_RELEASE_URL_2 as SOURCE_URL_2,
 )
-
-from scraper_subprocess_support import FINAL_ERROR, OUTPUT_SIZE
-
-
-SCRAPER_SUPPORT = Path(__file__).with_name('scraper_subprocess_support.py')
+from scraper_subprocess_support import spawn_fake_process
 
 
 class FetchAndSaveScraperTest(unittest.TestCase):
     """記事取得・保存コマンドと子プロセスで動くscraperの連携を検証"""
-
-    def setUp(self) -> None:
-        """分類ルールを固定し、テスト終了時にpatchを自動復元"""
-
-        self.rule_loader = self.enterContext(
-            patch.object(
-                classification,
-                "load_fixed_category_rules",
-                return_value=((51, "大気"),),
-            ),
-        )
 
     def test_main_reports_url_rejected_by_actual_scraper_cli(self) -> None:
         """scraperがURLを拒否した理由を報告し、保存用のSessionを作らないこと"""
@@ -95,7 +76,7 @@ class FetchAndSaveScraperTest(unittest.TestCase):
     def test_actual_scraper_argument_errors_reach_parent_without_verbose(self) -> None:
         """scraperが引数の解析中または解析後に引数を拒否した場合、理由を受け取り保存しないこと"""
         fixture = (
-            fetch_and_save_env_press._scraper_package_dir()
+            _scraper_cli._scraper_package_dir()
             / "tests/fixtures/env_press_index_sample.html"
         )
         for args, reason in (
@@ -323,7 +304,7 @@ class FetchAndSaveScraperTest(unittest.TestCase):
             patch.object(
                 subprocess,
                 "Popen",
-                side_effect=_spawn_fake_process(process, completed.stderr.encode()),
+                side_effect=spawn_fake_process(process, completed.stderr.encode()),
             ) as mock_popen,
             patch.object(
                 subprocess,
@@ -332,7 +313,7 @@ class FetchAndSaveScraperTest(unittest.TestCase):
             ) as mock_run,
         ):
 
-            fetch_and_save_env_press._collect_releases_from_scraper_cli(
+            collect_releases_from_scraper_cli(
                 args,
                 stderr,
                 (),
@@ -402,7 +383,7 @@ class FetchAndSaveScraperTest(unittest.TestCase):
         process = FakeProcess()
         session_factory = Mock()
         stdout, stderr = io.StringIO(), FailingOutput()
-        spawn = _spawn_fake_process(process, b"progress\n")
+        spawn = spawn_fake_process(process, b"progress\n")
         with patch.object(subprocess, "Popen", side_effect=spawn):
             code = main(["--verbose"], session_factory=session_factory, stdout=stdout, stderr=stderr)
 
@@ -422,7 +403,7 @@ class FetchAndSaveScraperTest(unittest.TestCase):
         process.wait.return_value = 0
         session_factory = Mock()
         stdout, stderr = io.StringIO(), io.StringIO()
-        with patch.object(subprocess, "Popen", side_effect=_spawn_fake_process(process)):
+        with patch.object(subprocess, "Popen", side_effect=spawn_fake_process(process)):
             code = main([], session_factory=session_factory, stdout=stdout, stderr=stderr)
 
         self.assertEqual((code, stdout.getvalue()), (1, ""))
@@ -438,7 +419,7 @@ class FetchAndSaveScraperTest(unittest.TestCase):
         process.wait.return_value = 0
         session_factory = Mock()
         stdout, stderr = io.StringIO(), io.StringIO()
-        spawn = _spawn_fake_process(process, b"dummy-private-\xff")
+        spawn = spawn_fake_process(process, b"dummy-private-\xff")
         with patch.object(subprocess, "Popen", side_effect=spawn):
             code = main([], session_factory=session_factory, stdout=stdout, stderr=stderr)
 
@@ -448,197 +429,6 @@ class FetchAndSaveScraperTest(unittest.TestCase):
             "error: target=--url exception=RuntimeError reason=scraper diagnostic read failed\n",
         )
         session_factory.assert_not_called()
-
-    def test_progress_failure_does_not_wait_for_stdout_eof(self) -> None:
-        """進捗を転送できない場合、標準出力が閉じるのを待たずに子プロセスを停止すること"""
-
-        progress_failed = threading.Event()
-        release_stdout = threading.Event()
-        child_killed = threading.Event()
-        deadline = time.monotonic() + 3
-
-        class FailingOutput:
-            """進捗の書き込み失敗をイベントで通知する出力先"""
-
-            def write(self, _value: str) -> int:
-                progress_failed.set()
-                raise OSError("output unavailable")
-
-        class BlockingStdout(io.StringIO):
-            """イベントが通知されるまで読み取りを待たせる標準出力を模擬"""
-
-            def read(self, *args: object, **kwargs: object) -> str:
-                release_stdout.wait()
-                return super().read(*args, **kwargs)
-
-        class FakeProcess:
-            """terminateでは終了せず、killで終了して標準出力の読み取りも完了する子プロセスを模擬"""
-
-            def __init__(self) -> None:
-                self.stdout = BlockingStdout("{}")
-                self.returncode: int | None = None
-
-            def wait(self, timeout: float | None = None) -> int:
-                """stdoutの解放とは独立に模擬した子プロセスの終了を待つ
-
-                Args:
-                    timeout: 1回の待機に使う秒数
-
-                Returns:
-                    強制停止かテスト全体の待機期限に達した場合の終了コード
-
-                Raises:
-                    subprocess.TimeoutExpired: 模擬した子プロセスがまだ終了していない場合
-                """
-                if not child_killed.is_set():
-                    progress_failed.wait(timeout)
-                    if time.monotonic() < deadline:
-                        raise subprocess.TimeoutExpired("scraper", timeout)
-                self.returncode = 1
-                return 1
-
-            def terminate(self) -> None:
-                return None
-
-            def kill(self) -> None:
-                child_killed.set()
-                release_stdout.set()
-
-        process = FakeProcess()
-        raised_errors: list[BaseException] = []
-
-        def run_process() -> None:
-            """ワーカースレッドの例外を呼び出し元の検証用リストへ収集"""
-
-            try:
-                fetch_and_save_env_press._run_scraper_process(
-                    ["scraper"],
-                    cwd=Path("."),
-                    env={},
-                    progress_output=FailingOutput(),
-                    forward_progress=True,
-                )
-            except BaseException as exc:
-                raised_errors.append(exc)
-
-        with patch.object(
-            subprocess,
-            "Popen",
-            side_effect=_spawn_fake_process(process, b"progress\n"),
-        ):
-            worker = threading.Thread(target=run_process)
-            worker.start()
-            try:
-                killed_before_stdout_eof = child_killed.wait(timeout=2)
-            finally:
-                release_stdout.set()
-                worker.join(timeout=4)
-
-        self.assertTrue(killed_before_stdout_eof)
-        self.assertFalse(worker.is_alive())
-        self.assertIsInstance(raised_errors[0], RuntimeError)
-
-    def test_run_scraper_process_drains_large_stdout_and_diagnostics(self) -> None:
-        """標準出力と診断用パイプに書き込まれた大量のデータを同時に読み取りデッドロックしないこと"""
-
-        completed = fetch_and_save_env_press._run_scraper_process(
-            [sys.executable, '-B', str(SCRAPER_SUPPORT), 'large-output'],
-            cwd=Path('.'), env={}, progress_output=io.StringIO(), forward_progress=False,
-        )
-
-        self.assertEqual(completed.returncode, 0)
-        self.assertEqual(len(completed.stdout), OUTPUT_SIZE)
-        self.assertEqual(completed.stderr, "")
-
-    def test_run_scraper_process_keeps_only_fixed_error(self) -> None:
-        """進捗を失敗理由へ付加せず、専用パイプで受け取ったエラーメッセージを保持すること"""
-
-        completed = fetch_and_save_env_press._run_scraper_process(
-            [sys.executable, '-B', str(SCRAPER_SUPPORT), 'diagnostic-output'],
-            cwd=Path('.'), env={}, progress_output=io.StringIO(), forward_progress=False,
-        )
-
-        self.assertEqual(completed.returncode, 1)
-        self.assertEqual(completed.stderr, FINAL_ERROR)
-
-    def test_reader_start_failure_reaps_child_and_closes_stdout(self) -> None:
-        """1本目・2本目の読取り開始に失敗しても子プロセスと起動済みスレッドを回収すること"""
-        for failing_reader in (1, 2):
-            with self.subTest(failing_reader=failing_reader):
-                process = subprocess.Popen(
-                    [sys.executable, '-B', '-c', 'import time; time.sleep(10)'],
-                    stdout=subprocess.PIPE,
-                )
-                original_start = threading.Thread.start
-                started = []
-
-                def start_reader(thread: threading.Thread) -> None:
-                    """指定した順番の読み取りスレッドの起動を失敗させる
-
-                    Args:
-                        thread: 起動対象の読取りスレッド
-                    """
-                    if len(started) + 1 == failing_reader:
-                        raise RuntimeError('simulated reader start failure')
-                    original_start(thread)
-                    started.append(thread)
-
-                try:
-                    with (
-                        patch.object(threading.Thread, 'start', start_reader),
-                        self.assertRaisesRegex(RuntimeError, 'simulated reader start failure'),
-                    ):
-                        _scraper_process._read_process(process, io.StringIO(), io.StringIO(), False)
-                    self.assertIsNotNone(process.poll())
-                    self.assertTrue(process.stdout.closed)
-                    self.assertTrue(all(not thread.is_alive() for thread in started))
-                finally:
-                    if process.poll() is None:
-                        process.kill()
-                    process.wait(timeout=3)
-                    for thread in started:
-                        thread.join(timeout=3)
-                    process.stdout.close()
-
-    def test_run_scraper_process_stops_child_when_interrupted(self) -> None:
-        """親プロセス中断時は子プロセスを停止して再送出すること"""
-
-        class FakeProcess:
-            """子プロセスの終了を初めて待つときにCtrl+Cによる中断を再現"""
-
-            def __init__(self) -> None:
-                self.stdout = io.StringIO("{}")
-                self.returncode: int | None = None
-                self.terminate_calls = 0
-
-            def wait(self, timeout: float | None = None) -> int:
-                if self.terminate_calls == 0:
-                    raise KeyboardInterrupt
-                self.returncode = 1
-                return 1
-
-            def terminate(self) -> None:
-                self.terminate_calls += 1
-
-            def kill(self) -> None:
-                self.returncode = 1
-
-        process = FakeProcess()
-        with patch.object(
-            subprocess,
-            "Popen",
-            side_effect=_spawn_fake_process(process),
-        ):
-            with self.assertRaises(KeyboardInterrupt):
-                fetch_and_save_env_press._run_scraper_process(
-                    ["scraper"],
-                    cwd=Path("."),
-                    env={},
-                    progress_output=io.StringIO(),
-                    forward_progress=False,
-                )
-
-        self.assertEqual(process.terminate_calls, 1)
 
     def test_collect_releases_forwards_known_release_urls_file(self) -> None:
         """既知URLを改行区切りファイルとしてscraper CLIへ渡すこと"""
@@ -666,6 +456,15 @@ class FetchAndSaveScraperTest(unittest.TestCase):
         captured_file_paths: list[Path] = []
 
         def run_subprocess(command: list[str], **_kwargs: object) -> object:
+            """子の起動時に既知URLファイルを読み取って記録
+
+            Args:
+                command: scraper用の引数列
+                **_kwargs: 模擬では使用しない起動設定
+
+            Returns:
+                用意した正常終了の取得結果
+            """
             option_index = command.index("--known-release-urls-file")
             file_path = Path(command[option_index + 1])
             captured_file_paths.append(file_path)
@@ -675,13 +474,13 @@ class FetchAndSaveScraperTest(unittest.TestCase):
             return completed
 
         with patch.object(
-            fetch_and_save_env_press,
-            "_run_scraper_process",
+            _scraper_process,
+            "run_scraper_process",
             side_effect=run_subprocess,
         ):
 
             collected = (
-                fetch_and_save_env_press._collect_releases_from_scraper_cli(
+                collect_releases_from_scraper_cli(
                     args,
                     io.StringIO(),
                     (SOURCE_URL_2, SOURCE_URL_1, SOURCE_URL_1),
@@ -694,6 +493,34 @@ class FetchAndSaveScraperTest(unittest.TestCase):
             [f"{SOURCE_URL_1}\n{SOURCE_URL_2}\n"],
         )
         self.assertFalse(captured_file_paths[0].exists())
+
+    def test_failed_scraper_removes_known_urls_and_reports_only_exit_code(self) -> None:
+        """診断のない異常終了でも既知URLファイルを削除し、子の標準出力を転載しないこと"""
+        stdout, stderr = io.StringIO(), io.StringIO()
+        factory = Mock()
+        with (
+            patch.object(
+                fetch_and_save_env_press, "_load_known_release_urls", return_value=(SOURCE_URL_1,),
+            ),
+            patch.object(
+                _scraper_process, "run_scraper_process",
+                return_value=subprocess.CompletedProcess([], 7, "private output", ""),
+            ) as run,
+        ):
+            code = main(
+                ["--archive-month-limit", "1"],
+                session_factory=factory, stdout=stdout, stderr=stderr,
+            )
+        self.assertEqual(code, 1)
+        self.assertEqual(stdout.getvalue(), "")
+        run.assert_called_once()
+        command = run.call_args.args[0]
+        self.assertFalse(Path(command[command.index("--known-release-urls-file") + 1]).exists())
+        self.assertEqual(
+            stderr.getvalue(),
+            "error: target=--url exception=RuntimeError reason=scraper command failed: exit_code=7\n",
+        )
+        factory.assert_not_called()
 
     def test_write_known_release_urls_file_removes_partial_file_on_error(
         self,
@@ -710,44 +537,16 @@ class FetchAndSaveScraperTest(unittest.TestCase):
             manager.__enter__.return_value = temporary_file
 
             with patch.object(
-                fetch_and_save_env_press.tempfile,
+                _scraper_cli.tempfile,
                 "NamedTemporaryFile",
                 return_value=manager,
             ):
                 with self.assertRaisesRegex(OSError, "disk unavailable"):
-                    fetch_and_save_env_press._write_known_release_urls_file(
+                    _scraper_cli._write_known_release_urls_file(
                         (SOURCE_URL_1,),
                     )
 
             self.assertFalse(partial_path.exists())
-
-
-def _spawn_fake_process(process, diagnostics: bytes = b""):
-    """子プロセスの診断出力を模擬し、実際のパイプで親プロセスに渡す
-
-    Args:
-        process: Popenの戻り値として使う、子プロセスを模擬したオブジェクト
-        diagnostics: 診断用パイプに書き込むデータ
-
-    Returns:
-        Popenの差し替え用関数
-    """
-    def spawn(_command, *, pass_fds, **_options):
-        """テスト用の診断メッセージを書き込み、子プロセスを表すオブジェクトを返す
-
-        Args:
-            _command: 子プロセスの実行引数
-            pass_fds: 渡された診断用FD
-            **_options: この模擬では使わない起動設定
-
-        Returns:
-            起動したものとして扱う模擬プロセス
-        """
-        process.args = _command
-        os.write(pass_fds[0], diagnostics)
-        return process
-
-    return spawn
 
 
 if __name__ == "__main__":

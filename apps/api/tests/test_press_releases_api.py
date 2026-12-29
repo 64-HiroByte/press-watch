@@ -72,24 +72,6 @@ class PressReleaseListApiTest(unittest.TestCase):
         )
         count.assert_not_called()
 
-    def test_openapi_exposes_optional_publication_dates(self) -> None:
-        """両日付を任意のqueryとして公開し、date形式をOpenAPIへ登録すること"""
-
-        parameters = {
-            value["name"]: value
-            for value in app.openapi()["paths"]["/press-releases"]["get"]["parameters"]
-        }
-        for field in ("published_from", "published_to"):
-            with self.subTest(field=field):
-                self.assertIn(field, parameters)
-                parameter = parameters[field]
-                self.assertEqual(parameter["in"], "query")
-                self.assertFalse(parameter["required"])
-                self.assertIn(
-                    {"type": "string", "format": "date"},
-                    parameter["schema"]["anyOf"],
-                )
-
     @patch("press_watch_api.routers.press_releases.list_press_releases", return_value=())
     @patch("press_watch_api.routers.press_releases.count_press_releases", return_value=11)
     def test_passes_converted_publication_bounds_without_complement(
@@ -229,19 +211,6 @@ class PressReleaseListApiTest(unittest.TestCase):
         })
         list_mock.assert_called_once()
         self.memberships.assert_not_called()
-
-    def test_openapi_requires_memberships_with_only_slug_and_name(self) -> None:
-        """記事の所属配列を必須とし、所属要素は必須のslug・nameだけを公開"""
-
-        schemas = app.openapi()["components"]["schemas"]
-        item = schemas["PressReleaseListItem"]
-        self.assertIn("fixed_categories", item["required"])
-        membership = item["properties"]["fixed_categories"]
-        self.assertEqual(membership["type"], "array")
-        self.assertNotIn("default", membership)
-        category_schema = schemas[membership["items"]["$ref"].rsplit("/", 1)[1]]
-        self.assertEqual(set(category_schema["properties"]), {"slug", "name"})
-        self.assertEqual(set(category_schema["required"]), {"slug", "name"})
 
     @patch("press_watch_api.routers.press_releases.list_press_releases")
     @patch("press_watch_api.routers.press_releases.count_press_releases")
@@ -444,32 +413,6 @@ class PressReleaseListApiTest(unittest.TestCase):
                     },
                 })
         list_mock.assert_not_called()
-
-    def test_fixed_category_array_limits_are_registered_in_openapi(
-        self,
-    ) -> None:
-        """任意の配列クエリと指定数・文字数上限をOpenAPIへ示すこと"""
-
-        parameters = app.openapi()["paths"]["/press-releases"]["get"][
-            "parameters"
-        ]
-        parameter = next(
-            item for item in parameters if item["name"] == "fixed_category"
-        )
-        self.assertEqual(parameter["in"], "query")
-        self.assertFalse(parameter["required"])
-        schema = next(
-            item for item in parameter["schema"]["anyOf"]
-            if item.get("type") == "array"
-        )
-        self.assertEqual(
-            schema.get("maxItems"), EXPECTED_MAX_FIXED_CATEGORY_COUNT
-        )
-        self.assertEqual(schema["items"]["type"], "string")
-        self.assertEqual(
-            schema["items"].get("maxLength"),
-            EXPECTED_MAX_FIXED_CATEGORY_LENGTH,
-        )
 
     @patch("press_watch_api.routers.press_releases.count_press_releases")
     def test_count_database_error_returns_safe_json_response(
@@ -1260,6 +1203,67 @@ class PressReleaseListApiTest(unittest.TestCase):
 
         count_press_releases_mock.assert_not_called()
         list_press_releases_mock.assert_not_called()
+
+
+class PressReleaseListOpenApiTest(unittest.TestCase):
+    """HTTPリクエストを送らず、一覧APIの公開スキーマを検証"""
+
+    def test_openapi_exposes_optional_publication_dates(self) -> None:
+        """両日付を任意のqueryとして公開し、date形式をOpenAPIへ登録すること"""
+
+        parameters = {
+            value["name"]: value
+            for value in app.openapi()["paths"]["/press-releases"]["get"]["parameters"]
+        }
+        for field in ("published_from", "published_to"):
+            with self.subTest(field=field):
+                self.assertIn(field, parameters)
+                parameter = parameters[field]
+                self.assertEqual(parameter["in"], "query")
+                self.assertFalse(parameter["required"])
+                self.assertIn(
+                    {"type": "string", "format": "date"},
+                    parameter["schema"]["anyOf"],
+                )
+
+    def test_openapi_requires_memberships_with_only_slug_and_name(self) -> None:
+        """記事の所属配列を必須とし、所属要素は必須のslug・nameだけを公開"""
+
+        schemas = app.openapi()["components"]["schemas"]
+        item = schemas["PressReleaseListItem"]
+        self.assertIn("fixed_categories", item["required"])
+        membership = item["properties"]["fixed_categories"]
+        self.assertEqual(membership["type"], "array")
+        self.assertNotIn("default", membership)
+        category_schema = schemas[membership["items"]["$ref"].rsplit("/", 1)[1]]
+        self.assertEqual(set(category_schema["properties"]), {"slug", "name"})
+        self.assertEqual(set(category_schema["required"]), {"slug", "name"})
+
+    def test_fixed_category_array_limits_are_registered_in_openapi(
+        self,
+    ) -> None:
+        """任意の配列クエリと指定数・文字数上限をOpenAPIへ示すこと"""
+
+        parameters = app.openapi()["paths"]["/press-releases"]["get"][
+            "parameters"
+        ]
+        parameter = next(
+            item for item in parameters if item["name"] == "fixed_category"
+        )
+        self.assertEqual(parameter["in"], "query")
+        self.assertFalse(parameter["required"])
+        schema = next(
+            item for item in parameter["schema"]["anyOf"]
+            if item.get("type") == "array"
+        )
+        self.assertEqual(
+            schema.get("maxItems"), EXPECTED_MAX_FIXED_CATEGORY_COUNT
+        )
+        self.assertEqual(schema["items"]["type"], "string")
+        self.assertEqual(
+            schema["items"].get("maxLength"),
+            EXPECTED_MAX_FIXED_CATEGORY_LENGTH,
+        )
 
     def test_list_response_schema_is_registered_in_openapi(self) -> None:
         """一覧response schemaがOpenAPIの成功レスポンスへ登録されること"""

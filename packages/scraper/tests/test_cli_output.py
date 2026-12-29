@@ -14,9 +14,9 @@ from unittest.mock import Mock, patch
 from urllib.error import HTTPError, URLError
 from urllib.request import Request
 
-from press_watch_scraper import __main__ as cli
+from press_watch_scraper import __main__ as cli, _env_press_http
 from press_watch_scraper import _cli_diagnostics as diagnostics
-from press_watch_scraper.env_press import _SameOriginRedirectHandler
+from press_watch_scraper._env_press_http import _SameOriginRedirectHandler
 
 from cli_test_support import (
     EXAMPLE_INDEX_URL,
@@ -99,7 +99,7 @@ class ScraperOutputCliTest(unittest.TestCase):
         html_by_url = _archive_html_by_url()
 
         with patch.object(
-            cli,
+            _env_press_http,
             FETCH_PRESS_PAGE_HTML_ATTR,
             side_effect=_rate_limited_html_fetcher(html_by_url),
         ):
@@ -142,7 +142,7 @@ class ScraperOutputCliTest(unittest.TestCase):
             output_path = Path(temp_dir) / 'snapshot.json'
 
             with patch.object(
-                cli,
+                _env_press_http,
                 FETCH_PRESS_PAGE_HTML_ATTR,
                 side_effect=_rate_limited_html_fetcher(html_by_url),
             ):
@@ -181,7 +181,7 @@ class ScraperOutputCliTest(unittest.TestCase):
         """HTMLの取得に失敗した場合、例外本文を伏せて通信エラーを報告し、終了コード1を返すこと"""
 
         # URL取得だけを失敗させ、CLIの失敗時出力を確認する。
-        with patch.object(cli, FETCH_PRESS_PAGE_HTML_ATTR) as mock_fetch:
+        with patch.object(_env_press_http, FETCH_PRESS_PAGE_HTML_ATTR) as mock_fetch:
             mock_fetch.side_effect = URLError(FETCH_ERROR_REASON)
 
             exit_code, stdout, stderr = _run_cli_raw(
@@ -213,7 +213,7 @@ class ScraperOutputCliTest(unittest.TestCase):
             (redirect.exception, 'redirect target rejected validation=cross_origin'),
         ):
             with self.subTest(expected=expected), patch.object(
-                cli, FETCH_PRESS_PAGE_HTML_ATTR, side_effect=error,
+                _env_press_http, FETCH_PRESS_PAGE_HTML_ATTR, side_effect=error,
             ), error:
                 code, stdout, stderr = _run_cli_raw(*_url_args())
                 self.assertEqual((code, stdout), (1, ''))
@@ -228,7 +228,7 @@ class ScraperOutputCliTest(unittest.TestCase):
         """通信中のOS例外を入出力失敗に分類し、元の例外詳細を表示しないこと"""
         for error in (TimeoutError, ConnectionResetError):
             with self.subTest(error=error), patch.object(
-                cli, FETCH_PRESS_PAGE_HTML_ATTR, side_effect=error(FETCH_ERROR_REASON),
+                _env_press_http, FETCH_PRESS_PAGE_HTML_ATTR, side_effect=error(FETCH_ERROR_REASON),
             ):
                 code, stdout, stderr = _run_cli_raw(*_url_args())
             self.assertEqual((code, stdout), (1, ''))
@@ -261,9 +261,26 @@ class ScraperOutputCliTest(unittest.TestCase):
             'exception=InvalidPressReleaseUrlError',
             stderr,
         )
-        self.assertIn('reason=invalid press release URL', stderr)
+        self.assertIn('reason=invalid press release URL validation=non_ascii_character', stderr)
+        self.assertNotIn(str(html_path), stderr)
         self.assertNotIn(invalid_title, stderr)
         self.assertNotIn("/press/日本語.html", stderr)
+
+    def test_main_reports_invalid_archive_url_without_private_input(self) -> None:
+        """認証情報を含む月別リンクを取得せず、固定理由だけを診断に残すこと"""
+
+        href = 'https://dummy-private@example.com/press/202605.html'
+        html = _press_index_html().replace('/press/202605.html', href)
+        with patch.object(_env_press_http, FETCH_PRESS_PAGE_HTML_ATTR, return_value=html) as fetch:
+            code, stdout, stderr = _run_cli_raw(*_url_args(), *_archive_month_limit_args(1))
+
+        fetch.assert_called_once()
+        self.assertEqual((code, stdout), (1, ''))
+        self.assertEqual(len(stderr.splitlines()), 1)
+        self.assertIn('exception=InvalidArchiveMonthUrlError', stderr)
+        self.assertIn('reason=invalid archive month URL validation=credentials_not_allowed', stderr)
+        for private in (EXAMPLE_INDEX_URL, href, 'dummy-private', '1件目の発表'):
+            self.assertNotIn(private, stderr)
 
     def test_main_does_not_create_output_file_on_fetch_error(self) -> None:
         """HTML取得失敗時にJSONスナップショットを作成しないこと"""
@@ -271,7 +288,7 @@ class ScraperOutputCliTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp_dir:
             output_path = Path(temp_dir) / 'snapshot.json'
 
-            with patch.object(cli, FETCH_PRESS_PAGE_HTML_ATTR) as mock_fetch:
+            with patch.object(_env_press_http, FETCH_PRESS_PAGE_HTML_ATTR) as mock_fetch:
                 mock_fetch.side_effect = URLError(FETCH_ERROR_REASON)
 
                 exit_code, stdout, stderr = _run_cli_raw(
@@ -296,7 +313,7 @@ class ScraperOutputCliTest(unittest.TestCase):
                 encoding=cli.JSON_OUTPUT_ENCODING,
             )
 
-            with patch.object(cli, FETCH_PRESS_PAGE_HTML_ATTR) as mock_fetch:
+            with patch.object(_env_press_http, FETCH_PRESS_PAGE_HTML_ATTR) as mock_fetch:
                 mock_fetch.side_effect = URLError(FETCH_ERROR_REASON)
 
                 exit_code, stdout, stderr = _run_cli_raw(
@@ -321,7 +338,7 @@ class ScraperOutputCliTest(unittest.TestCase):
                 Path(temp_dir) / 'missing-parent' / 'snapshot.json'
             )
 
-            with patch.object(cli, FETCH_PRESS_PAGE_HTML_ATTR) as mock_fetch:
+            with patch.object(_env_press_http, FETCH_PRESS_PAGE_HTML_ATTR) as mock_fetch:
                 exit_code, stdout, stderr = _run_cli_raw(
                     *_url_args(),
                     *_output_args(output_path),
@@ -359,7 +376,7 @@ class ScraperOutputCliTest(unittest.TestCase):
         """元の例外にメッセージがなくても、あらかじめ定めた理由を表示すること"""
 
         # 空メッセージの例外で、reasonの補完だけを確認する。
-        with patch.object(cli, FETCH_PRESS_PAGE_HTML_ATTR) as mock_fetch:
+        with patch.object(_env_press_http, FETCH_PRESS_PAGE_HTML_ATTR) as mock_fetch:
             mock_fetch.side_effect = RuntimeError()
 
             exit_code, stdout, stderr = _run_cli_raw(
@@ -381,7 +398,7 @@ class ScraperOutputCliTest(unittest.TestCase):
             raise URLError(FETCH_ERROR_REASON)
 
         with patch.object(
-            cli,
+            _env_press_http,
             FETCH_PRESS_PAGE_HTML_ATTR,
             side_effect=fetcher,
         ):
@@ -404,7 +421,7 @@ class ScraperOutputCliTest(unittest.TestCase):
     def test_main_outputs_runtime_error_when_json_output_fails(self) -> None:
         """JSONの生成に失敗した場合、例外本文を含めずにエラーを報告し、終了コード1を返すこと"""
 
-        with patch.object(cli, FETCH_PRESS_PAGE_HTML_ATTR) as mock_fetch:
+        with patch.object(_env_press_http, FETCH_PRESS_PAGE_HTML_ATTR) as mock_fetch:
             mock_fetch.return_value = _press_index_html()
 
             # 取得後のJSON出力で失敗しても、同じエラー形式に揃える。
@@ -437,7 +454,7 @@ class ScraperOutputCliTest(unittest.TestCase):
         with (
             patch.object(cli.sys, 'stdout', stdout),
             redirect_stderr(stderr),
-            patch.object(cli, FETCH_PRESS_PAGE_HTML_ATTR, return_value=_press_index_html()),
+            patch.object(_env_press_http, FETCH_PRESS_PAGE_HTML_ATTR, return_value=_press_index_html()),
             patch.object(cli.sys, 'argv', _cli_argv(*_url_args())),
         ):
             code = cli.main()
@@ -459,7 +476,7 @@ class ScraperOutputCliTest(unittest.TestCase):
             output_path = Path(temp_dir) / 'snapshot.json'
 
             with (
-                patch.object(cli, FETCH_PRESS_PAGE_HTML_ATTR) as mock_fetch,
+                patch.object(_env_press_http, FETCH_PRESS_PAGE_HTML_ATTR) as mock_fetch,
                 patch(
                     'sys.argv',
                     _cli_argv(
@@ -493,7 +510,7 @@ class ScraperOutputCliTest(unittest.TestCase):
     def test_main_does_not_catch_keyboard_interrupt(self) -> None:
         """KeyboardInterruptは捕捉しないこと"""
 
-        with patch.object(cli, FETCH_PRESS_PAGE_HTML_ATTR) as mock_fetch:
+        with patch.object(_env_press_http, FETCH_PRESS_PAGE_HTML_ATTR) as mock_fetch:
             mock_fetch.side_effect = KeyboardInterrupt()
 
             with self.assertRaises(KeyboardInterrupt):
@@ -502,7 +519,7 @@ class ScraperOutputCliTest(unittest.TestCase):
     def test_main_does_not_catch_system_exit(self) -> None:
         """SystemExitは捕捉しないこと"""
 
-        with patch.object(cli, FETCH_PRESS_PAGE_HTML_ATTR) as mock_fetch:
+        with patch.object(_env_press_http, FETCH_PRESS_PAGE_HTML_ATTR) as mock_fetch:
             mock_fetch.side_effect = SystemExit(99)
 
             with self.assertRaises(SystemExit) as raised:
@@ -517,12 +534,16 @@ class CliProcessOutputTest(unittest.TestCase):
     def test_parser_does_not_repeat_invalid_argument(self) -> None:
         """不正な型の引数の値をstderrへ転載せず、終了コード2で拒否すること"""
         stderr = io.StringIO()
-        with redirect_stderr(stderr), patch(
-            'sys.argv', ['scraper', '--archive-month-limit', 'dummy-private-input']
-        ), self.assertRaises(SystemExit) as result:
+        with (
+            patch.object(_env_press_http, FETCH_PRESS_PAGE_HTML_ATTR) as mock_fetch,
+            redirect_stderr(stderr),
+            patch('sys.argv', ['scraper', '--archive-month-limit', 'dummy-private-input']),
+            self.assertRaises(SystemExit) as result,
+        ):
             cli.main()
+        mock_fetch.assert_not_called()
         self.assertEqual(result.exception.code, 2)
-        self.assertIn('error:', stderr.getvalue())
+        self.assertIn('error: invalid arguments. See --help.', stderr.getvalue())
         self.assertNotIn('dummy-private-input', stderr.getvalue())
 
 
@@ -569,7 +590,7 @@ class CliProcessOutputTest(unittest.TestCase):
             ):
                 with (
                     self.subTest(option=option),
-                    patch('press_watch_scraper.env_press._open_same_origin_url') as open_url,
+                    patch('press_watch_scraper._env_press_http._open_same_origin_url') as open_url,
                 ):
                     code, stdout, stderr = _run_cli_raw(option, value, '--output', str(output))
                     open_url.assert_not_called()

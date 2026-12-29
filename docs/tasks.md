@@ -507,7 +507,7 @@ Phase 7の統合後CIが成功した `main` のコミットを起点にする。
 - [x] 公開条件を満たしたことを確認し、公開承認後に本番のHTTPS入口で匿名閲覧を有効にする
 - [x] 切り替え直後に外部ブラウザからログインなしで一覧・検索・絞り込みを利用できることを確認する
   公開経路に問題があればBasic認証付きの限定運用に戻す。
-- [ ] 切り替え後の次の予定取得を[既存の実行ログ](scheduled-fetch.md#結果失敗の確認)で確認する
+- [x] 切り替え後の次の予定取得を[既存の実行ログ](scheduled-fetch.md#結果失敗の確認)で確認する
 
 ---
 
@@ -520,6 +520,59 @@ READMEと構成図の下書きはPhase 8と並行して進める。
 - [ ] 確定した配置構成が分かるアーキテクチャ図と、公開する機能を確認できる代表画面のキャプチャを掲載する
 - [ ] 一般公開後にREADMEの限定運用に関する記述を更新し、匿名で利用できることを確認した公開URLを掲載する
 - [ ] 運用文書の構成と操作手順を実際の公開状態に合わせ、READMEから参照できるようにする
+
+---
+
+## Phase 10: Pythonの責務分割と保守性改善
+
+READMEと構成図に分割後の構成を反映できるよう、Phase 9の仕上げに先行して進める。
+[責務分割計画](python-refactoring.md)の順序に従い、同じPRにまとめる変更も各リンク先の完了条件と[共通の検証手順](python-refactoring.md#変更単位とprの検証)を満たした単位ごとにチェックする。
+
+### 計画準備
+
+- [x] 責務分割計画を文書化し、6グループ・16変更単位の進捗管理を整備する
+
+### グループ1 URL・診断・巡回状態
+
+- [x] 1 [scraperのURL検証を独立させる](python-refactoring.md#1-url検証)
+- [x] 2a [失敗理由の判定を集約する](python-refactoring.md#2a-失敗理由の判定)
+- [x] 2b [巡回状態の保存・読込みを集約する](python-refactoring.md#2b-巡回状態の保存と読込み)
+
+### グループ2 scraper
+
+- [x] 3 [HTML解析を独立させる](python-refactoring.md#3-html解析)
+- [x] 4 [HTTP取得と取得準備を独立させる](python-refactoring.md#4-http取得と取得準備)
+- [x] 5 [CLI引数の検証を独立させる](python-refactoring.md#5-cli引数検証)
+
+### グループ3 APIサービス・DTO
+
+- [x] 6 [固定カテゴリCSVの読込みと検証を独立させる](python-refactoring.md#6-固定カテゴリcsv)
+- [x] 7 [保存DTOを独立させる](python-refactoring.md#7-保存dto)
+- [x] 8 [既知URL取得を独立させる](python-refactoring.md#8-既知url取得)
+
+### グループ4 API取得コマンド
+
+- [x] 9 [共通取得引数の定義と検証を集約する](python-refactoring.md#9-共通取得引数)
+- [x] 10 [scraper CLI連携を独立させる](python-refactoring.md#10-scraper-cli連携)
+
+### グループ5 定期取得
+
+- [x] 11 [DB接続設定を独立させる](python-refactoring.md#11-db接続設定)
+- [x] 12 [DBロック保持を独立させる](python-refactoring.md#12-dbロック保持)
+- [x] 13a [プロセス監督を独立させる](python-refactoring.md#13a-プロセス監督)
+- [x] 13b [一時CAの後始末失敗時の二重報告を修正する](python-refactoring.md#13b-二重報告の修正)
+
+### グループ6 実データ検証補助
+
+- [x] 14 [実データ検証の情報保護用の補助関数を独立させる](python-refactoring.md#14-実データ検証の情報保護)
+
+### 運用見直し・全体確認・統合
+
+- [x] [グループ1完了時に作業効率を評価する](python-refactoring.md#レビューとグループ1完了時の見直し)
+- [x] [全体の依存関係・回帰検証・変更範囲を確認する](python-refactoring.md#統合前の確認)
+- [x] READMEと関連文書を点検し、必要な更新を行う
+- [ ] [最新の `main` と専用Phaseの組み合わせに対するCIの成功を確認する](python-refactoring.md#統合直前のci照合)
+- [ ] [承認後に `main` へ統合し、統合後のCIの成功を確認する](python-refactoring.md#統合後の完了記録)
 
 ---
 

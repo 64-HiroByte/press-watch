@@ -14,7 +14,7 @@ from press_watch_api.models.fixed_category import (
     PressReleaseFixedCategory,
 )
 from press_watch_api.models.press_release import PressRelease
-from press_watch_api.services.fixed_category_seed import load_fixed_category_seed
+from press_watch_api.services.fixed_category_csv import load_fixed_category_seed
 
 
 _DATA_MODELS = (

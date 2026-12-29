@@ -17,7 +17,7 @@ from press_watch_api.repositories.press_release import (
     list_press_releases,
     list_press_release_source_urls_published_from,
 )
-from press_watch_api.schemas.press_release import PressReleaseCreate
+from press_watch_api.schemas.press_release_create import PressReleaseCreate
 from api_test_constants import ENV_PRESS_RELEASE_URL_1 as SOURCE_URL_1
 
 

@@ -2,15 +2,11 @@
 
 from collections.abc import Callable
 from datetime import datetime
-import hashlib
-import json
 from pathlib import Path
 from typing import Any
 
 from ._crawl_state_manifest import (
     CrawlStateError,
-    JSON_ENCODING,
-    MANIFEST_FILENAME,
     MANIFEST_VERSION,
     PAGES_DIRECTORY_NAME,
     archive_page_file,
@@ -23,20 +19,22 @@ from ._crawl_state_manifest import (
 )
 from ._crawl_state_storage import (
     atomic_write,
+    encode_page,
     prepare_new_state_directory,
     read_manifest,
+    read_valid_page,
+    remove_validated_files,
+    set_page_metadata,
     validate_existing_state_directory,
-    validate_state_file,
+    validate_page_not_symlink,
     validated_cleanup_entries,
+    write_manifest,
 )
 from ._failure_diagnostics import (
     FIXED_FAILURE_DIAGNOSTICS, LEGACY_FAILURE_DIAGNOSTIC, classify_failure,
 )
-from .env_press import (
-    ArchiveMonthLink,
-    CrawlStopReason,
-    _has_same_origin,
-)
+from ._url_validation import _has_same_origin
+from .env_press import ArchiveMonthLink, CrawlStopReason
 
 
 class CrawlState:
@@ -169,7 +167,7 @@ class CrawlState:
             all_archive_months,
         )
         validate_existing_state_directory(root)
-        manifest_value = read_manifest(root / MANIFEST_FILENAME)
+        manifest_value = read_manifest(root)
 
         validated_start_url = validated_url(start_url)
         expected_mode = (
@@ -300,7 +298,7 @@ class CrawlState:
 
         page = self._page_for_url(url)
         if page['status'] in {'saved', 'parsing', 'parsed', 'parse_failed'}:
-            html = self._read_valid_page(page)
+            html = read_valid_page(self.root, page)
             if progress is not None:
                 progress(f"reusing saved crawl page: {page['id']}")
             return html
@@ -327,7 +325,7 @@ class CrawlState:
         self._touch(now)
         self._write_manifest()
 
-        html_bytes = html.encode(JSON_ENCODING)
+        html_bytes = encode_page(html)
         page_path = self.root / page['file']
         try:
             atomic_write(page_path, html_bytes)
@@ -337,8 +335,7 @@ class CrawlState:
 
         now = self._now()
         page['status'] = 'saved'
-        page['size_bytes'] = len(html_bytes)
-        page['sha256'] = hashlib.sha256(html_bytes).hexdigest()
+        set_page_metadata(page, html_bytes)
         page['failure'] = None
         page['updated_at'] = now
         self._touch(now)
@@ -404,37 +401,6 @@ class CrawlState:
         self._touch(now)
         self._write_manifest()
 
-    def _read_valid_page(self, page: dict[str, Any]) -> str:
-        """保存HTMLを検証して読み込み
-
-        Args:
-            page: manifestに記録されたページ情報
-
-        Returns:
-            UTF-8で復号した保存HTML
-
-        Raises:
-            CrawlStateError: ファイル、権限、サイズ、SHA-256が不正な場合
-            UnicodeError: 保存HTMLをUTF-8で復号できない場合
-        """
-
-        page_path = self.root / page['file']
-        validate_state_file(
-            page_path,
-            f'saved crawl page {page["id"]}',
-        )
-        page_bytes = page_path.read_bytes()
-        if len(page_bytes) != page['size_bytes']:
-            raise CrawlStateError(
-                f'saved crawl page size does not match: {page["id"]}'
-            )
-        page_hash = hashlib.sha256(page_bytes).hexdigest()
-        if page_hash != page['sha256']:
-            raise CrawlStateError(
-                f'saved crawl page hash does not match: {page["id"]}'
-            )
-        return page_bytes.decode(JSON_ENCODING)
-
     def _validate_resume_pages(self) -> None:
         """再開前に全ページの再利用可否を検証
 
@@ -457,14 +423,10 @@ class CrawlState:
             'invalid',
         }
         for page in self._manifest['pages']:
-            page_path = self.root / page['file']
-            if page_path.is_symlink():
-                raise CrawlStateError(
-                    'saved crawl page must not be a symlink'
-                )
+            validate_page_not_symlink(self.root / page['file'])
             if page['status'] in reusable_statuses:
                 try:
-                    self._read_valid_page(page)
+                    read_valid_page(self.root, page)
                 except (CrawlStateError, UnicodeError) as exc:
                     self._record_failure(
                         page,
@@ -567,15 +529,7 @@ class CrawlState:
     def _write_manifest(self) -> None:
         """現在のmanifestをJSONとして原子的に保存"""
 
-        payload = json.dumps(
-            self._manifest,
-            ensure_ascii=False,
-            indent=2,
-        )
-        atomic_write(
-            self.root / MANIFEST_FILENAME,
-            f'{payload}\n'.encode(JSON_ENCODING),
-        )
+        write_manifest(self.root, self._manifest)
 
 
 def cleanup_crawl_state(root: Path) -> None:
@@ -592,8 +546,7 @@ def cleanup_crawl_state(root: Path) -> None:
     """
 
     validate_existing_state_directory(root)
-    manifest_path = root / MANIFEST_FILENAME
-    manifest = read_manifest(manifest_path)
+    manifest = read_manifest(root)
     start_url = manifest.get('start_url')
     crawl_mode = manifest.get('crawl_mode')
     archive_month_limit = manifest.get('archive_month_limit')
@@ -611,13 +564,8 @@ def cleanup_crawl_state(root: Path) -> None:
     if any(page['status'] != 'parsed' for page in manifest['pages']):
         raise CrawlStateError('completed crawl state has unparsed pages')
 
-    state = CrawlState(root, manifest)
     for page in manifest['pages']:
-        state._read_valid_page(page)
+        read_valid_page(root, page)
 
     page_paths, temporary_paths = validated_cleanup_entries(root, manifest)
-    for path in [*page_paths, *temporary_paths]:
-        path.unlink()
-    manifest_path.unlink()
-    (root / PAGES_DIRECTORY_NAME).rmdir()
-    root.rmdir()
+    remove_validated_files(root, page_paths, temporary_paths)

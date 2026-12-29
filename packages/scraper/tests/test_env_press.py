@@ -2,7 +2,8 @@ from datetime import date
 from pathlib import Path
 import unittest
 
-from press_watch_scraper.env_press import (
+from press_watch_scraper._url_validation import _InvalidUrlError
+from press_watch_scraper._env_press_html import (
     InvalidArchiveMonthUrlError,
     InvalidPressReleaseUrlError,
     parse_archive_month_links,
@@ -86,6 +87,27 @@ def _read_fixture(name: str) -> str:
 
 class EnvPressParserTest(unittest.TestCase):
     """環境省報道発表HTMLのパース処理のテスト"""
+
+    def test_strict_listing_requires_structure_or_confirmed_empty_notice(self) -> None:
+        """記事だけの断片と説明のない空一覧を拒否し、掲載なしの明示を受け入れること"""
+        for html in (
+            _press_release_block('2026年5月1日発表'),
+            '<section class="p-press-release-list"></section>',
+        ):
+            with self.subTest(html=html), self.assertRaisesRegex(
+                ValueError, '^unconfirmed archive listing$',
+            ):
+                parse_press_releases(html, strict=True)
+        empty = '<section class="p-press-release-list">報道発表はありません。</section>'
+        self.assertEqual(parse_press_releases(empty, strict=True), [])
+
+    def test_strict_archive_requires_month_table(self) -> None:
+        """年月と送信先が対応していても月別表の外のリンクを拒否すること"""
+        link = _archive_month_link('2026年5月').replace('月別リンク', '5月')
+        with self.assertRaisesRegex(InvalidArchiveMonthUrlError, '^unconfirmed archive links$'):
+            parse_archive_month_links(link, strict=True)
+        links = parse_archive_month_links(f'<div class="c-table-month">{link}</div>', strict=True)
+        self.assertEqual([item.url for item in links], [EXPECTED_MONTH_URL])
 
     # 対象要素がないHTMLでは空の結果を返す。
     def test_parse_press_releases_returns_empty_for_empty_html(
@@ -450,7 +472,7 @@ class EnvPressParserTest(unittest.TestCase):
         self.assertEqual(items[0].url, EXPECTED_ABSOLUTE_PRESS_URL)
 
     def test_parse_press_releases_rejects_unsafe_urls(self) -> None:
-        """不正な発表URLを固定の検証理由で拒否すること"""
+        """不正な発表URLを拒否し、例外と原因に固定の検証理由だけを残すこと"""
 
         cases = (
             ('javascript:alert(1)', 'unsupported_scheme'),
@@ -490,6 +512,10 @@ class EnvPressParserTest(unittest.TestCase):
                 self.assertEqual(
                     str(raised.exception), f'invalid press release URL: validation={reason}',
                 )
+                cause = raised.exception.__cause__
+                self.assertIsInstance(cause, _InvalidUrlError)
+                self.assertEqual(cause.reason, reason)
+                self.assertEqual(str(cause), reason)
 
     def test_parse_press_releases_stops_instead_of_returning_partial_data(
         self,
@@ -600,10 +626,23 @@ class EnvPressParserTest(unittest.TestCase):
         self.assertEqual(len(links), 1)
         self.assertEqual(links[0].url, EXPECTED_MONTH_URL)
 
+    def test_archive_month_links_accept_explicit_default_ports(self) -> None:
+        """起点で省略された既定ポートを明示した月別リンクを受理"""
+
+        for scheme, port in (('https', 443), ('http', 80)):
+            with self.subTest(scheme=scheme):
+                url = f'{scheme}://example.com:{port}/press/202605.html'
+                links = parse_archive_month_links(
+                    _archive_month_link('2026年5月', url),
+                    base_url=f'{scheme}://example.com/press/',
+                )
+                self.assertEqual([link.url for link in links], [url])
+
     def test_parse_archive_month_links_rejects_unsafe_urls(self) -> None:
-        """不正な月別URLを固定の検証理由で拒否すること"""
+        """不正な月別URLを拒否し、例外と原因に固定の検証理由だけを残すこと"""
 
         cases = (
+            ('https://www.env.go.jp:8443/press/202605.html', 'cross_origin'),
             (
                 'https://example.com/press/202605.html',
                 'cross_origin',
@@ -637,6 +676,10 @@ class EnvPressParserTest(unittest.TestCase):
                 self.assertEqual(
                     str(raised.exception), f'invalid archive month URL: validation={reason}',
                 )
+                cause = raised.exception.__cause__
+                self.assertIsInstance(cause, _InvalidUrlError)
+                self.assertEqual(cause.reason, reason)
+                self.assertEqual(str(cause), reason)
 
     # 不完全なHTMLや想定外の表記はスキップする。
     def test_parse_press_releases_skips_invalid_date(self) -> None:

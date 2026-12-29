@@ -18,6 +18,7 @@ from sqlalchemy.orm import sessionmaker
 import press_watch_api.models  # noqa: F401
 from press_watch_api.models.base import Base
 from press_watch_api.commands import run_fetch_job as job
+from press_watch_api.commands._job_lock import LOCK_KEY
 from press_watch_api.commands.seed_fixed_categories import main as seed
 from press_watch_api.config import DATABASE_URL_ENV
 
@@ -177,11 +178,11 @@ def _verify_database(
                     },
                 ):
                     assert job.main(CHECK_DATABASE_ARGS) == 1
-            admin.execute('SELECT pg_advisory_lock(%s)', (job.LOCK_KEY,))
+            admin.execute('SELECT pg_advisory_lock(%s)', (LOCK_KEY,))
             try:
                 assert job.main(CHECK_DATABASE_ARGS) == 3
             finally:
-                admin.execute('SELECT pg_advisory_unlock(%s)', (job.LOCK_KEY,))
+                admin.execute('SELECT pg_advisory_unlock(%s)', (LOCK_KEY,))
             command = [
                 '--from-file',
                 str(ROOT / 'infra/fixtures/api-validation-press.html'),
@@ -301,6 +302,7 @@ def _interrupted_saves(
             from sqlalchemy.orm import Session
 
             from press_watch_api.commands import fetch_and_save_env_press as fetch
+            from press_watch_api.commands._scraper_cli import CollectedPressReleases, ScraperCliRelease
 
             original = Session.commit
 
@@ -315,10 +317,10 @@ def _interrupted_saves(
 
 
             Session.commit = commit
-            release = fetch.ScraperCliRelease(
+            release = ScraperCliRelease(
                 '大気の合成検証', date(2026, 11, 1), {source!r}, (),
             )
-            result = fetch.CollectedPressReleases('synthetic', (release,), (), None)
+            result = CollectedPressReleases('synthetic', (release,), (), None)
             raise SystemExit(
                 fetch.main(
                     ['--from-file', '/unused'],
@@ -330,10 +332,8 @@ def _interrupted_saves(
             import os
             import sys
 
-            from press_watch_api.commands.run_fetch_job import (
-                connection_environment,
-                supervise,
-            )
+            from press_watch_api.commands._job_connection import connection_environment
+            from press_watch_api.commands.run_fetch_job import supervise
             from press_watch_api.db_tls import certificate_environment
 
             with certificate_environment():

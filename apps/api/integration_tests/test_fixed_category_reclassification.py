@@ -26,10 +26,8 @@ from press_watch_api.services import (
     fixed_category_classification as classification,
 )
 from press_watch_api.services import fixed_category_reclassification as service
-from press_watch_api.services.fixed_category_seed import (
-    load_fixed_category_seed,
-    seed_fixed_categories,
-)
+from press_watch_api.services.fixed_category_csv import load_fixed_category_seed
+from press_watch_api.services.fixed_category_seed import seed_fixed_categories
 
 
 _DATA_MODELS = (

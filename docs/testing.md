@@ -19,17 +19,48 @@ cd ../..
 | --- | --- |
 | `test_fetch_and_save_command.py` | 引数検証、DB設定、取得失敗の診断 |
 | `test_fetch_and_save_transaction.py` | Sessionの管理、commit・rollback・close、commit後の出力 |
-| `test_fetch_and_save_scraper.py` | scraperの子プロセス、JSON復元、取得結果と診断用パイプの出力、一時ファイル |
-| `test_cli_diagnostics.py` | CLI起動時の診断、標準ストリームの欠落・切断・詰まり、結果出力の障害 |
+| `test_fetch_and_save_scraper.py` | scraperの起動条件、引数・環境変数、JSON復元、進捗・失敗の伝達、一時ファイル |
+| `test_scraper_process.py` | 子プロセスの標準出力と診断用パイプの読取り、停止と回収 |
+| `test_cli_diagnostics.py` | CLI起動時の診断、FD切り替え失敗時の後始末、標準ストリームの欠落・切断・詰まり、結果出力の障害 |
+
+報道発表の保存と一覧APIは、次のテストで確認します。
+
+| テストファイル | 確認する内容 |
+| --- | --- |
+| `test_press_release_create.py` | 保存DTOの入力規約、空カテゴリと取得日時の正規化 |
+| `test_press_release_save.py` | 取得結果から保存DTOへの変換、原本保存、重複除外、新規記事の分類 |
+| `test_known_release_urls.py` | 差分取得の対象期間、既知URL、DB照会を省く条件 |
+| `test_press_releases_api.py` | `PressReleaseListApiTest` でHTTP操作、`PressReleaseListOpenApiTest` で依存の差し替えを使わないOpenAPI検証 |
 
 APIとscraperのテストでは、テスト本体を各`tests/test_*.py`、共有する補助コードや子プロセスから実行する補助コードを`tests/*_support.py`に置きます。
 HTMLやJSONなどの入力データは`tests/fixtures/`に置きます。
 
-特定のファイルだけ実行する場合も、`discover`にファイル名を指定します。
+トランザクション、子プロセス制御、診断を個別に確認する場合は、次のようにファイル名を指定します。
 
 ```bash
 cd apps/api
 PYTHONPATH=src uv run --locked --no-env-file python -m unittest discover -s tests -p 'test_fetch_and_save_transaction.py'
+PYTHONPATH=src uv run --locked --no-env-file python -m unittest discover -s tests -p 'test_scraper_process.py'
+PYTHONPATH=src uv run --locked --no-env-file python -m unittest discover -s tests -p 'test_cli_diagnostics.py'
+cd ../..
+```
+
+保存DTO、既知URL取得、一覧APIのOpenAPI定義だけを個別に確認する場合は、次のように指定します。
+
+```bash
+cd apps/api
+PYTHONPATH=src:tests uv run --locked --no-env-file python -m unittest \
+  test_press_release_create test_known_release_urls test_press_releases_api.PressReleaseListOpenApiTest
+cd ../..
+```
+
+[実データ統合テスト](../apps/api/integration_tests/test_real_snapshot.py)の[情報保護用の補助処理](../apps/api/integration_tests/real_snapshot_execution_support.py)は、合成データとMockで個別に確認できます。
+[情報保護テスト](../apps/api/tests/test_real_snapshot_execution_safety.py)では、保存とcommitの分担、一覧APIに渡す条件と取得時間、失敗時に元の例外の詳細や記事・URL・応答の内容を診断に出さないことを確認します。
+この確認には実データもDBも不要です。
+
+```bash
+cd apps/api
+PYTHONPATH=src uv run --locked --no-env-file python -m unittest discover -s tests -p 'test_real_snapshot_execution_safety.py'
 cd ../..
 ```
 
@@ -43,7 +74,7 @@ PYTHONPATH=src uv run --locked --no-env-file python -m unittest discover -s test
 cd ../..
 ```
 
-`packages/scraper/tests/`のCLIテストは、次の責務ごとに分けています。
+`packages/scraper/tests/`のCLIとHTTP取得のテストは、次の責務ごとに分けています。
 
 | テストファイル | 確認する内容 |
 | --- | --- |
@@ -51,13 +82,19 @@ cd ../..
 | `test_cli_archive.py` | 月別巡回、停止条件、rate limiterの共有 |
 | `test_cli_output.py` | 出力保存、進捗、stdout抑制、エラー時の診断と出力ファイルの保持 |
 | `test_cli_crawl_state.py` | 巡回stateの保存、再開、検証、削除 |
+| `test_env_press_fetch.py` | 要求間隔、同一オリジンの転送、URL検証と応答の復号 |
+| `test_robots_fetch.py` | robots.txtの確認と再利用、禁止時の未送信、通常取得の転送と診断 |
+| `test_snapshot_fetch.py` | 全月保存時の送信先、転送拒否、応答と制限案内の検査、再開、件数指定との違い |
 
 共通のCLIテスト補助は`cli_test_support.py`、子プロセスで警告を発生させる補助は`scraper_cli_subprocess_support.py`にあります。
+robots.txtと全月保存のテストでは、`http_test_support.py`の合成HTTP応答を共有します。
 個別実行では、巡回stateのテストも含めて`discover`にファイル名を指定します。
 
 ```bash
 cd packages/scraper
 PYTHONPATH=src uv run --locked --no-env-file python -m unittest discover -s tests -p 'test_cli_archive.py'
+PYTHONPATH=src uv run --offline --no-python-downloads --locked --no-env-file python -m unittest discover -s tests -p 'test_robots_fetch.py'
+PYTHONPATH=src uv run --offline --no-python-downloads --locked --no-env-file python -m unittest discover -s tests -p 'test_snapshot_fetch.py'
 cd ../..
 ```
 
@@ -1314,17 +1351,35 @@ SIGTERM・SIGHUPによる手順用Pythonの終了でも、専用API・DBの停�
 月別巡回を指定して0ページだった場合は保存前に失敗し、正常な新着0件とファイル入力は許容する。
 
 各コード例はリポジトリルートから開始する。
+準備成功のテストは `packages/scraper/.venv/bin/python` の存在を確認するため、先にscraperの依存を同期する。
+以下は通常の開発環境向けで、依存の同期やテストに失敗した時点で停止する。
+オフラインで実行する場合は、診断テストが起動する子のuvにも、依存とPythonのダウンロードを禁止する設定が必要になる。
 
 ```bash
-(cd apps/api
+(
+set -e
+(cd packages/scraper && uv sync --locked)
+cd apps/api
 PYTHONPATH=src uv run --locked --no-env-file python -m unittest discover -s tests -p 'test_run_fetch_job.py'
 PYTHONPATH=src uv run --locked --no-env-file python -m unittest discover -s tests -p 'test_cli_diagnostics.py'
 PYTHONPATH=src uv run --locked --no-env-file python -m unittest discover -s tests -p 'test_job_tls.py'
-PYTHONPATH=src uv run --locked --no-env-file python -m press_watch_api.commands.run_fetch_job --prepare-only --archive-month-limit 6)
+PYTHONPATH=src uv run --locked --no-env-file python -m press_watch_api.commands.run_fetch_job --prepare-only --archive-month-limit 6
+)
 ```
 
-ロック保持プロセスの動作を模擬するテストは、DBや外部サイトに接続しない。
-接続設定の検証、競合見送り、時間切れ、応答停止、SIGTERM時の終了順序、出力詰まりを確認する。
+`--prepare-only` はDB接続や記事取得を開始せず、uvとscraper用Pythonの配置、DBドライバーの存在、記事取得・保存コマンドの読み込みを確認する。
+保存用DTOに必要なPydanticが見つからない場合は、標準エラー出力に `job reason=dependencies_missing exit_code=1` だけを出して終了コード1を返す。
+
+[接続設定の単体テスト](../apps/api/tests/test_job_tls.py)では、[定期取得の接続設定](../apps/api/src/press_watch_api/commands/_job_connection.py)がDirect接続用URLとCAを検証し、親のlibpq設定とロック用FDを除いて接続・SQL待ち時間を設定することを確認する。
+[一時CAの配置処理](../apps/api/src/press_watch_api/db_tls.py)については、正常終了時と例外時のファイル削除と環境変数の復元を確認する。
+
+[定期取得の単体テスト](../apps/api/tests/test_run_fetch_job.py)では、[ロック保持処理](../apps/api/src/press_watch_api/commands/_job_lock.py)のDB接続と通信路を模擬する。
+接続主体が異なる場合にロックを取らないこと、取得SQLの引数が旧版の固定値 `0x5052455353574154` と一致すること、同じ接続での死活確認、競合・失敗の通知と終了時の解放を確認する。
+OS共通の `SupervisorContractTest` では、通常取得とDB診断の両方でロック保持プロセスの起動引数全体を照合する。
+[監督処理](../apps/api/src/press_watch_api/commands/_job_supervisor.py)が取得とロック解放の成否を反映し、[定期取得管理コマンド](../apps/api/src/press_watch_api/commands/run_fetch_job.py)の `supervise()` が解放処理後に一度だけ結果を報告して終了コードを返すことを確認する。
+通常の `main()` では監督成功後、一時CAの後始末が完了するまで終了報告が出ないことを確認する。
+後始末の成功時は成功報告1件と終了コード0、失敗時は失敗報告1件と終了コード1を確認する。
+ロック保持プロセスを模擬し、競合見送り、時間切れ、応答停止、SIGTERM時の終了順序、出力詰まりも確認する。
 実際のPostgreSQL advisory lock、TLS handshake、保存ロールの実効権限、RailwayのSIGTERM・Cronは別の統合・実環境確認が必要となる。
 APIでは、CA証明書を省略できること、空の値を拒否すること、処理後に元の設定へ戻ることを確認する。
 Docker・隔離DB・必要イメージやツールの取得は承認範囲を確認してから行う。
@@ -1489,7 +1544,7 @@ Basic認証の2変数とテスト用時計の設定は渡さず、各サーバ�
 
 `apps/api` と `packages/scraper` の必要なソース、`pyproject.toml`、`uv.lock` を元の相対パスでコピーし、両方で `uv sync --locked` を実行します。
 準備確認用の `uv` を `PATH` に含め、`apps/api/tests` には下記5モジュールと `api_test_constants.py`、`fetch_cli_subprocess_support.py`、`fetch_job_subprocess_support.py`、`fetch_job_worker_subprocess_support.py`、`scraper_subprocess_support.py` を用意します。
-実際のscraperを起動する進捗出力テストでは子のuvに隔離設定が引き継がれないため、診断テストは4件に絞ります。
+実際のscraperを起動する進捗出力テストでは子のuvに隔離設定が引き継がれないため、診断テストはFD切り替え失敗時の後始末を含む5件に絞ります。
 隔離コピーのルートから次のコマンドを実行します。
 
 ```bash
@@ -1499,6 +1554,7 @@ Basic認証の2変数とテスト用時計の設定は渡さず、各サーバ�
   suite=test_cli_diagnostics.CliDiagnosticBoundaryTest
   UV_OFFLINE=1 PYTHONPATH=src:tests uv run --locked --no-env-file python -B -m unittest -v \
     test_run_fetch_job test_fetch_and_save_command test_fetch_and_save_transaction test_job_tls \
+    "$suite.test_replace_with_devnull_closes_fd_when_dup2_fails" \
     "$suite.test_argument_diagnostics_do_not_repeat_input" \
     "$suite.test_missing_stderr_does_not_redirect_parser_diagnostics_to_stdout" \
     "$suite.test_unwritable_stdout_reports_committed_result_failure" \
@@ -1506,6 +1562,7 @@ Basic認証の2変数とテスト用時計の設定は渡さず、各サーバ�
 )
 ```
 
+2026年12月21日の検証では、FD切り替え失敗のテストはトランザクションに含まれていました。
 定期取得管理コマンド12件、記事取得・保存コマンド10件、トランザクション20件、TLS設定5件、診断4件の計51件が成功し、Linux専用の `SupervisorTest` 11件はスキップしました。
 既知URLの読取り・保存・commitで同じ `StatementError` を発生させた3件は、いずれもJSONがなく、`database operation failed` と終了コード1を確認しました。
 別のテストではcommit後にJSONも診断も出力できず、終了コード1になることを確認しました。

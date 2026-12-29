@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session
 
 from press_watch_api.models.fixed_category import FixedCategory, FixedCategoryKeyword
 from press_watch_api.services import fixed_category_seed as service
+from press_watch_api.services.fixed_category_csv import parse_fixed_category_csv
 
 
 class FixedCategorySeedTest(unittest.TestCase):
@@ -12,7 +13,7 @@ class FixedCategorySeedTest(unittest.TestCase):
 
     def setUp(self) -> None:
         self.session = Mock(spec=Session)
-        self.data = service.parse_fixed_category_csv(
+        self.data = parse_fixed_category_csv(
             b"slug,name,display_order\nair,Air,10\nsoil,Soil,20\n",
             b"category_slug,keyword\nair,shared\nsoil,shared\n",
         )

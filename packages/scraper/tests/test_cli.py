@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from press_watch_scraper import __main__ as cli
+from press_watch_scraper import __main__ as cli, _env_press_http
 
 from cli_test_support import (
     EXAMPLE_INDEX_URL,
@@ -117,7 +117,7 @@ class ScraperCliTest(unittest.TestCase):
         """HTMLファイル未指定時にURLから取得すること"""
 
         # 実HTTP取得を避け、CLIの引数解釈とJSON出力を確認する。
-        with patch.object(cli, FETCH_PRESS_PAGE_HTML_ATTR) as mock_fetch:
+        with patch.object(_env_press_http, FETCH_PRESS_PAGE_HTML_ATTR) as mock_fetch:
             mock_fetch.return_value = _press_index_html()
 
             payload = _run_cli(*_url_args())
@@ -150,7 +150,7 @@ class ScraperCliTest(unittest.TestCase):
     ) -> None:
         """月別ページ数0指定時は単一ページ解析のままにすること"""
 
-        with patch.object(cli, FETCH_PRESS_PAGE_HTML_ATTR) as mock_fetch:
+        with patch.object(_env_press_http, FETCH_PRESS_PAGE_HTML_ATTR) as mock_fetch:
             mock_fetch.return_value = _press_index_html()
 
             payload = _run_cli(
@@ -173,6 +173,7 @@ class ScraperCliTest(unittest.TestCase):
     def test_main_rejects_from_file_with_archive_month_limit(self) -> None:
         """保存済みHTMLと月別ページ巡回指定の併用を拒否すること"""
 
+        mock_fetch = self.enterContext(patch.object(_env_press_http, FETCH_PRESS_PAGE_HTML_ATTR))
         stderr = io.StringIO()
 
         # 存在するHTMLファイルを渡し、エラー理由が引数の組み合わせに絞られるようにする。
@@ -189,10 +190,10 @@ class ScraperCliTest(unittest.TestCase):
                 ),
             ):
                 with redirect_stderr(stderr):
-                    # parser.errorはSystemExitを送出するため、ここで捕まえる。
                     with self.assertRaises(SystemExit) as raised:
                         cli.main()
 
+        mock_fetch.assert_not_called()
         self.assertEqual(raised.exception.code, 2)
         self.assertIn(
             FROM_FILE_WITH_ARCHIVE_MONTH_LIMIT_ERROR,
@@ -222,6 +223,7 @@ class ScraperCliTest(unittest.TestCase):
     def test_main_rejects_from_file_with_all_archive_months(self) -> None:
         """保存済みHTMLと全件巡回フラグの併用を拒否すること"""
 
+        mock_fetch = self.enterContext(patch.object(_env_press_http, FETCH_PRESS_PAGE_HTML_ATTR))
         stderr = io.StringIO()
 
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -239,6 +241,7 @@ class ScraperCliTest(unittest.TestCase):
                     with self.assertRaises(SystemExit) as raised:
                         cli.main()
 
+        mock_fetch.assert_not_called()
         self.assertEqual(raised.exception.code, 2)
         self.assertIn(
             FROM_FILE_WITH_ALL_ARCHIVE_MONTHS_ERROR,
@@ -250,6 +253,7 @@ class ScraperCliTest(unittest.TestCase):
     ) -> None:
         """月別ページ数指定と全件巡回フラグの併用を拒否すること"""
 
+        mock_fetch = self.enterContext(patch.object(_env_press_http, FETCH_PRESS_PAGE_HTML_ATTR))
         stderr = io.StringIO()
 
         with patch(
@@ -263,6 +267,7 @@ class ScraperCliTest(unittest.TestCase):
                 with self.assertRaises(SystemExit) as raised:
                     cli.main()
 
+        mock_fetch.assert_not_called()
         self.assertEqual(raised.exception.code, 2)
         self.assertIn(
             ARCHIVE_MONTH_LIMIT_WITH_ALL_ARCHIVE_MONTHS_ERROR,
@@ -272,6 +277,7 @@ class ScraperCliTest(unittest.TestCase):
     def test_main_rejects_negative_archive_month_limit(self) -> None:
         """負の月別ページ数指定を拒否すること"""
 
+        mock_fetch = self.enterContext(patch.object(_env_press_http, FETCH_PRESS_PAGE_HTML_ATTR))
         stderr = io.StringIO()
 
         # argparseのエラー経路を見るため、sys.argvを直接差し替える。
@@ -283,6 +289,7 @@ class ScraperCliTest(unittest.TestCase):
                 with self.assertRaises(SystemExit) as raised:
                     cli.main()
 
+        mock_fetch.assert_not_called()
         self.assertEqual(raised.exception.code, 2)
         self.assertIn(
             NEGATIVE_ARCHIVE_MONTH_LIMIT_ERROR,
@@ -294,6 +301,7 @@ class ScraperCliTest(unittest.TestCase):
     ) -> None:
         """既知URLファイル指定だけでは月別巡回を始めないこと"""
 
+        mock_fetch = self.enterContext(patch.object(_env_press_http, FETCH_PRESS_PAGE_HTML_ATTR))
         stderr = io.StringIO()
 
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -313,6 +321,7 @@ class ScraperCliTest(unittest.TestCase):
                     with self.assertRaises(SystemExit) as raised:
                         cli.main()
 
+        mock_fetch.assert_not_called()
         self.assertEqual(raised.exception.code, 2)
         self.assertIn(
             KNOWN_RELEASE_URLS_FILE_WITHOUT_ARCHIVE_CRAWL_ERROR,
@@ -322,6 +331,7 @@ class ScraperCliTest(unittest.TestCase):
     def test_main_rejects_no_stdout_json_without_output(self) -> None:
         """stdout JSON抑止はoutput指定なしでは拒否すること"""
 
+        mock_fetch = self.enterContext(patch.object(_env_press_http, FETCH_PRESS_PAGE_HTML_ATTR))
         stderr = io.StringIO()
 
         with patch(
@@ -332,6 +342,7 @@ class ScraperCliTest(unittest.TestCase):
                 with self.assertRaises(SystemExit) as raised:
                     cli.main()
 
+        mock_fetch.assert_not_called()
         self.assertEqual(raised.exception.code, 2)
         self.assertIn(
             NO_STDOUT_JSON_WITHOUT_OUTPUT_ERROR,

@@ -10,10 +10,12 @@ from typing import TextIO
 from sqlalchemy.orm import Session
 
 from press_watch_api.db import get_session_factory
-from press_watch_api.services.fixed_category_seed import (
+from press_watch_api.services.fixed_category_csv import (
     FixedCategoryCsvError,
-    FixedCategorySeedConflictError,
     load_fixed_category_seed,
+)
+from press_watch_api.services.fixed_category_seed import (
+    FixedCategorySeedConflictError,
     seed_fixed_categories,
 )
 

@@ -9,7 +9,7 @@ import unittest
 from unittest.mock import patch
 from urllib.error import URLError
 
-from press_watch_scraper import __main__ as cli
+from press_watch_scraper import __main__ as cli, _env_press_http
 from press_watch_scraper import env_press
 
 from cli_test_support import (
@@ -100,7 +100,7 @@ class ScraperCrawlStateCliTest(unittest.TestCase):
             state_dir = Path(temp_dir) / 'crawl-state'
 
             with patch.object(
-                cli,
+                _env_press_http,
                 FETCH_PRESS_PAGE_HTML_ATTR,
                 side_effect=lambda url, **_kwargs: html_by_url[url],
             ):
@@ -156,7 +156,7 @@ class ScraperCrawlStateCliTest(unittest.TestCase):
             state_dir = Path(temp_dir) / 'crawl-state'
 
             with patch.object(
-                cli,
+                _env_press_http,
                 FETCH_PRESS_PAGE_HTML_ATTR,
                 side_effect=_recording_html_fetcher(
                     html_by_url,
@@ -187,7 +187,7 @@ class ScraperCrawlStateCliTest(unittest.TestCase):
         """巡回準備で拒否したURLの理由を表示し、入力値を隠すこと"""
         dummy_url = 'https://dummy-user:dummy-private@example.invalid/press/'
         with tempfile.TemporaryDirectory() as directory, patch.object(
-            cli, FETCH_PRESS_PAGE_HTML_ATTR, return_value='<html></html>',
+            _env_press_http, FETCH_PRESS_PAGE_HTML_ATTR, return_value='<html></html>',
         ) as fetch:
             args = (*_all_archive_months_args(), *_crawl_state_dir_args(Path(directory) / 'state'))
             new_state = _run_cli_raw(*args, *_url_args(dummy_url))
@@ -202,7 +202,7 @@ class ScraperCrawlStateCliTest(unittest.TestCase):
     def test_resume_reports_preflight_failure_before_fetching(self) -> None:
         """再開条件の不一致と、再取得でも許可しないシンボリックリンクを識別すること"""
         with tempfile.TemporaryDirectory() as directory, patch.object(
-            cli, FETCH_PRESS_PAGE_HTML_ATTR, return_value='<html></html>',
+            _env_press_http, FETCH_PRESS_PAGE_HTML_ATTR, return_value='<html></html>',
         ) as fetch:
             root = Path(directory) / 'state'
             args = (*_archive_month_limit_args(1), *_crawl_state_dir_args(root))
@@ -254,7 +254,7 @@ class ScraperCrawlStateCliTest(unittest.TestCase):
             return html_by_url[url]
 
         with patch.object(
-            cli,
+            _env_press_http,
             FETCH_PRESS_PAGE_HTML_ATTR,
             side_effect=lambda url, **_kwargs: html_by_url[url],
         ):
@@ -272,7 +272,7 @@ class ScraperCrawlStateCliTest(unittest.TestCase):
             )
 
             with patch.object(
-                cli,
+                _env_press_http,
                 FETCH_PRESS_PAGE_HTML_ATTR,
                 side_effect=failing_fetcher,
             ):
@@ -291,7 +291,7 @@ class ScraperCrawlStateCliTest(unittest.TestCase):
             )
 
             with patch.object(
-                cli,
+                _env_press_http,
                 FETCH_PRESS_PAGE_HTML_ATTR,
                 side_effect=resumed_fetcher,
             ):
@@ -339,11 +339,58 @@ class ScraperCrawlStateCliTest(unittest.TestCase):
             ['parsed', 'parsed', 'parsed'],
         )
 
+    def test_progress_failure_distinguishes_manifest_and_cli_reasons(self) -> None:
+        """ページ進捗とrobots要求開始の出力失敗で、要求を送らず記録と診断を出し分けること"""
+
+        write_text = cli.write_text
+        page_progress = 'fetching crawl page: index'
+        for prefix, label, reason in (
+            (page_progress, 'BrokenPipeError', 'output pipe closed'),
+            ('request 1 started', 'RobotsCheckError', 'robots check failed'),
+        ):
+            with self.subTest(prefix=prefix), tempfile.TemporaryDirectory() as directory:
+                state_dir = Path(directory) / 'state'
+
+                def write_progress(output, message: str) -> None:
+                    """指定した進捗行だけ書込みに失敗し、ほかの行は通常どおり出力
+
+                    Args:
+                        output: CLIが選んだ出力先
+                        message: 書き込む進捗行または結果
+
+                    Raises:
+                        BrokenPipeError: 対象の進捗行を書き込む場合
+                    """
+                    if message.startswith(prefix):
+                        raise BrokenPipeError('dummy-private-disconnect')
+                    write_text(output, message)
+
+                with (
+                    patch.object(cli, 'write_text', side_effect=write_progress),
+                    patch.object(_env_press_http._RateLimitedHTTPSHandler, 'do_open') as sent,
+                ):
+                    code, stdout, stderr = _run_cli_raw(
+                        *_url_args(), *_all_archive_months_args(),
+                        *_crawl_state_dir_args(state_dir), *_verbose_args(),
+                    )
+
+                sent.assert_not_called()
+                self.assertEqual((code, stdout), (1, ''))
+                self.assertEqual(page_progress in stderr, prefix != page_progress)
+                self.assertIn(f'exception={label} reason=progress output failed', stderr)
+                manifest = (state_dir / 'manifest.json').read_text(encoding='utf-8')
+                page = json.loads(manifest)['pages'][0]
+                self.assertEqual(page['status'], 'fetch_failed')
+                self.assertEqual(page['failure']['exception'], label)
+                self.assertEqual(page['failure']['reason'], reason)
+                self.assertNotIn('dummy-private-disconnect', manifest + stderr)
+                self.assertNotIn(EXAMPLE_INDEX_URL, stderr)
+
     def test_progress_output_failure_records_failed_page_and_allows_resume(self) -> None:
         """取得中に進捗の出力先が切断されても失敗理由を記録し、巡回を再開できること"""
         html_by_url = _archive_html_by_url()
 
-        def fetch(url: str, *, rate_limiter: env_press._RequestRateLimiter) -> str:
+        def fetch(url: str, *, rate_limiter: _env_press_http._RequestRateLimiter) -> str:
             """外部接続を使わず、取得中に実際の間隔制御から進捗を出す
 
             Args:
@@ -395,7 +442,7 @@ class ScraperCrawlStateCliTest(unittest.TestCase):
                     patch.object(cli.sys, 'argv', _cli_argv(*arguments, *_verbose_args())),
                     patch.object(cli.sys, 'stdout', stdout),
                     redirect_stderr(DisconnectedStderr(disconnect_on)),
-                    patch.object(cli, FETCH_PRESS_PAGE_HTML_ATTR, side_effect=fetch),
+                    patch.object(_env_press_http, FETCH_PRESS_PAGE_HTML_ATTR, side_effect=fetch),
                     self.assertRaises(SystemExit) as exit_result,
                 ):
                     cli.main()
@@ -412,7 +459,7 @@ class ScraperCrawlStateCliTest(unittest.TestCase):
 
                 resumed_urls: list[str] = []
                 with patch.object(
-                    cli, FETCH_PRESS_PAGE_HTML_ATTR,
+                    _env_press_http, FETCH_PRESS_PAGE_HTML_ATTR,
                     side_effect=_recording_html_fetcher(html_by_url, resumed_urls),
                 ):
                     resumed = _run_cli(*arguments, *_resume_args())
@@ -434,7 +481,7 @@ class ScraperCrawlStateCliTest(unittest.TestCase):
             state_dir = Path(temp_dir) / 'crawl-state'
 
             with patch.object(
-                cli,
+                _env_press_http,
                 FETCH_PRESS_PAGE_HTML_ATTR,
                 side_effect=failing_fetcher,
             ):
@@ -445,7 +492,7 @@ class ScraperCrawlStateCliTest(unittest.TestCase):
                 )
 
             with patch.object(
-                cli,
+                _env_press_http,
                 FETCH_PRESS_PAGE_HTML_ATTR,
                 side_effect=lambda url, **_kwargs: html_by_url[url],
             ):
@@ -492,7 +539,7 @@ class ScraperCrawlStateCliTest(unittest.TestCase):
 
             with (
                 patch.object(
-                    cli,
+                    _env_press_http,
                     FETCH_PRESS_PAGE_HTML_ATTR,
                     side_effect=_recording_html_fetcher(
                         html_by_url,
@@ -516,7 +563,7 @@ class ScraperCrawlStateCliTest(unittest.TestCase):
             )
 
             with patch.object(
-                cli,
+                _env_press_http,
                 FETCH_PRESS_PAGE_HTML_ATTR,
                 side_effect=_recording_html_fetcher(
                     html_by_url,
@@ -560,7 +607,7 @@ class ScraperCrawlStateCliTest(unittest.TestCase):
 
             with (
                 patch.object(
-                    cli,
+                    _env_press_http,
                     FETCH_PRESS_PAGE_HTML_ATTR,
                     side_effect=lambda url, **_kwargs: html_by_url[url],
                 ),
@@ -577,7 +624,7 @@ class ScraperCrawlStateCliTest(unittest.TestCase):
                 )
 
             with (
-                patch.object(cli, FETCH_PRESS_PAGE_HTML_ATTR) as resumed_fetch,
+                patch.object(_env_press_http, FETCH_PRESS_PAGE_HTML_ATTR) as resumed_fetch,
                 patch.object(
                     env_press,
                     'parse_press_releases',
@@ -616,7 +663,7 @@ class ScraperCrawlStateCliTest(unittest.TestCase):
             state_dir = Path(temp_dir) / 'crawl-state'
 
             with patch.object(
-                cli,
+                _env_press_http,
                 FETCH_PRESS_PAGE_HTML_ATTR,
                 side_effect=lambda url, **_kwargs: html_by_url[url],
             ):
@@ -632,7 +679,7 @@ class ScraperCrawlStateCliTest(unittest.TestCase):
             invalid_page_path.write_text('damaged', encoding='utf-8')
 
             with patch.object(
-                cli,
+                _env_press_http,
                 FETCH_PRESS_PAGE_HTML_ATTR,
             ) as rejected_fetch:
                 rejected_exit_code, rejected_stdout, rejected_stderr = (
@@ -645,7 +692,7 @@ class ScraperCrawlStateCliTest(unittest.TestCase):
                 )
 
             with patch.object(
-                cli,
+                _env_press_http,
                 FETCH_PRESS_PAGE_HTML_ATTR,
                 side_effect=_recording_html_fetcher(
                     html_by_url,
@@ -684,7 +731,7 @@ class ScraperCrawlStateCliTest(unittest.TestCase):
             state_dir = Path(temp_dir) / 'crawl-state'
 
             with patch.object(
-                cli,
+                _env_press_http,
                 FETCH_PRESS_PAGE_HTML_ATTR,
                 side_effect=lambda url, **_kwargs: html_by_url[url],
             ):
@@ -695,7 +742,7 @@ class ScraperCrawlStateCliTest(unittest.TestCase):
                 )
 
             with patch.object(
-                cli,
+                _env_press_http,
                 FETCH_PRESS_PAGE_HTML_ATTR,
             ) as resumed_fetch:
                 resumed_exit_code, resumed_stdout, _resumed_stderr = (
@@ -731,7 +778,7 @@ class ScraperCrawlStateCliTest(unittest.TestCase):
             state_dir = Path(temp_dir) / 'crawl-state'
 
             with patch.object(
-                cli,
+                _env_press_http,
                 FETCH_PRESS_PAGE_HTML_ATTR,
                 side_effect=lambda url, **_kwargs: html_by_url[url],
             ):
@@ -751,7 +798,7 @@ class ScraperCrawlStateCliTest(unittest.TestCase):
                 return changed_index_html
 
             with patch.object(
-                cli,
+                _env_press_http,
                 FETCH_PRESS_PAGE_HTML_ATTR,
                 side_effect=changed_index_fetcher,
             ):
@@ -796,7 +843,7 @@ class ScraperCrawlStateCliTest(unittest.TestCase):
             state_dir = Path(temp_dir) / 'crawl-state'
 
             with patch.object(
-                cli,
+                _env_press_http,
                 FETCH_PRESS_PAGE_HTML_ATTR,
                 return_value='<html></html>',
             ):
@@ -812,7 +859,7 @@ class ScraperCrawlStateCliTest(unittest.TestCase):
             )
 
             with patch.object(
-                cli,
+                _env_press_http,
                 FETCH_PRESS_PAGE_HTML_ATTR,
                 side_effect=_recording_html_fetcher(
                     html_by_url,
@@ -855,7 +902,7 @@ class ScraperCrawlStateCliTest(unittest.TestCase):
             state_dir = Path(temp_dir) / 'crawl-state'
 
             with patch.object(
-                cli,
+                _env_press_http,
                 FETCH_PRESS_PAGE_HTML_ATTR,
                 side_effect=lambda url, **_kwargs: html_by_url[url],
             ):
@@ -866,7 +913,7 @@ class ScraperCrawlStateCliTest(unittest.TestCase):
                 )
 
             with patch.object(
-                cli,
+                _env_press_http,
                 FETCH_PRESS_PAGE_HTML_ATTR,
             ) as cleanup_fetch:
                 cleanup_exit_code, cleanup_stdout, cleanup_stderr = (
@@ -896,7 +943,7 @@ class ScraperCrawlStateCliTest(unittest.TestCase):
             state_dir = Path(temp_dir) / 'crawl-state'
 
             with patch.object(
-                cli,
+                _env_press_http,
                 FETCH_PRESS_PAGE_HTML_ATTR,
                 side_effect=failing_fetcher,
             ):
@@ -926,7 +973,7 @@ class ScraperCrawlStateCliTest(unittest.TestCase):
             state_dir = Path(temp_dir) / 'crawl-state'
 
             with patch.object(
-                cli,
+                _env_press_http,
                 FETCH_PRESS_PAGE_HTML_ATTR,
                 side_effect=lambda url, **_kwargs: html_by_url[url],
             ):
@@ -955,7 +1002,7 @@ class ScraperCrawlStateCliTest(unittest.TestCase):
 
         stderr = io.StringIO()
 
-        with patch.object(cli, FETCH_PRESS_PAGE_HTML_ATTR) as mock_fetch:
+        with patch.object(_env_press_http, FETCH_PRESS_PAGE_HTML_ATTR) as mock_fetch:
             with patch('sys.argv', _cli_argv(*_resume_args())):
                 with redirect_stderr(stderr):
                     with self.assertRaises(SystemExit) as raised:
@@ -976,7 +1023,10 @@ class ScraperCrawlStateCliTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp_dir:
             state_dir = Path(temp_dir) / 'crawl-state'
 
-            with patch.object(cli, 'cleanup_crawl_state') as mock_cleanup:
+            with (
+                patch.object(_env_press_http, FETCH_PRESS_PAGE_HTML_ATTR) as mock_fetch,
+                patch.object(cli, 'cleanup_crawl_state') as mock_cleanup,
+            ):
                 with patch(
                     'sys.argv',
                     _cli_argv(
@@ -995,6 +1045,7 @@ class ScraperCrawlStateCliTest(unittest.TestCase):
             stderr.getvalue(),
         )
         mock_cleanup.assert_not_called()
+        mock_fetch.assert_not_called()
 
     def test_main_rejects_crawl_state_without_archive_crawl(self) -> None:
         """月別巡回指定なしのstate利用を取得前に拒否すること"""
@@ -1004,7 +1055,7 @@ class ScraperCrawlStateCliTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp_dir:
             state_dir = Path(temp_dir) / 'crawl-state'
 
-            with patch.object(cli, FETCH_PRESS_PAGE_HTML_ATTR) as mock_fetch:
+            with patch.object(_env_press_http, FETCH_PRESS_PAGE_HTML_ATTR) as mock_fetch:
                 with patch(
                     'sys.argv',
                     _cli_argv(*_crawl_state_dir_args(state_dir)),
@@ -1029,7 +1080,7 @@ class ScraperCrawlStateCliTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp_dir:
             state_dir = Path(temp_dir) / 'crawl-state'
 
-            with patch.object(cli, FETCH_PRESS_PAGE_HTML_ATTR) as mock_fetch:
+            with patch.object(_env_press_http, FETCH_PRESS_PAGE_HTML_ATTR) as mock_fetch:
                 with patch(
                     'sys.argv',
                     _cli_argv(
@@ -1059,7 +1110,7 @@ class ScraperCrawlStateCliTest(unittest.TestCase):
             state_dir.mkdir()
             output_path = state_dir / 'snapshot.json'
 
-            with patch.object(cli, FETCH_PRESS_PAGE_HTML_ATTR) as mock_fetch:
+            with patch.object(_env_press_http, FETCH_PRESS_PAGE_HTML_ATTR) as mock_fetch:
                 with patch(
                     'sys.argv',
                     _cli_argv(
@@ -1079,6 +1130,29 @@ class ScraperCrawlStateCliTest(unittest.TestCase):
         )
         mock_fetch.assert_not_called()
 
+    def test_main_rejects_output_resolving_to_crawl_state_directory(self) -> None:
+        """出力先の解決結果が巡回状態ディレクトリ自身なら、取得前に終了コード2で拒否すること"""
+        stderr = io.StringIO()
+        with tempfile.TemporaryDirectory() as directory:
+            state = Path(directory) / 'dummy-private-state'
+            arguments = _cli_argv(
+                *_all_archive_months_args(),
+                *_crawl_state_dir_args(state),
+                *_output_args(state / 'pages' / '..'),
+            )
+            with (
+                patch.object(_env_press_http, FETCH_PRESS_PAGE_HTML_ATTR) as mock_fetch,
+                patch('sys.argv', arguments),
+                redirect_stderr(stderr),
+                self.assertRaises(SystemExit) as raised,
+            ):
+                cli.main()
+            self.assertFalse(state.exists())
+        mock_fetch.assert_not_called()
+        self.assertEqual(raised.exception.code, 2)
+        self.assertIn('error: --output must be outside --crawl-state-dir.', stderr.getvalue())
+        self.assertNotIn('dummy-private-state', stderr.getvalue())
+
     def test_main_rejects_known_release_urls_with_crawl_state(self) -> None:
         """既知URLによる差分取得とローカルstateの併用を拒否すること"""
 
@@ -1092,7 +1166,7 @@ class ScraperCrawlStateCliTest(unittest.TestCase):
                 encoding=cli.JSON_OUTPUT_ENCODING,
             )
 
-            with patch.object(cli, FETCH_PRESS_PAGE_HTML_ATTR) as mock_fetch:
+            with patch.object(_env_press_http, FETCH_PRESS_PAGE_HTML_ATTR) as mock_fetch:
                 with patch(
                     'sys.argv',
                     _cli_argv(
@@ -1114,31 +1188,32 @@ class ScraperCrawlStateCliTest(unittest.TestCase):
         mock_fetch.assert_not_called()
 
     def test_main_rejects_from_file_with_crawl_state(self) -> None:
-        """保存HTML入力とローカルstateの併用を拒否すること"""
-
-        stderr = io.StringIO()
+        """保存HTMLと巡回状態の併用を拒否し、全月指定もある場合はその診断を優先すること"""
 
         with tempfile.TemporaryDirectory() as temp_dir:
             state_dir = Path(temp_dir) / 'crawl-state'
             html_path = Path(temp_dir) / 'index.html'
             html_path.write_text(_press_index_html(), encoding='utf-8')
 
-            with patch.object(cli, FETCH_PRESS_PAGE_HTML_ATTR) as mock_fetch:
-                with patch(
-                    'sys.argv',
-                    _cli_argv(
-                        *_from_file_args(html_path),
-                        *_all_archive_months_args(),
-                        *_crawl_state_dir_args(state_dir),
-                    ),
-                ):
-                    with redirect_stderr(stderr):
-                        with self.assertRaises(SystemExit) as raised:
-                            cli.main()
-
-        self.assertEqual(raised.exception.code, 2)
-        self.assertIn(
-            '--from-file cannot be used with --all-archive-months',
-            stderr.getvalue(),
-        )
-        mock_fetch.assert_not_called()
+            for extra, conflict in (
+                ((), '--crawl-state-dir'),
+                (_all_archive_months_args(), '--all-archive-months'),
+            ):
+                stderr = io.StringIO()
+                arguments = _cli_argv(
+                    *_from_file_args(html_path), *extra, *_crawl_state_dir_args(state_dir),
+                )
+                with self.subTest(conflict=conflict):
+                    with (
+                        patch.object(_env_press_http, FETCH_PRESS_PAGE_HTML_ATTR) as mock_fetch,
+                        patch('sys.argv', arguments),
+                        redirect_stderr(stderr),
+                        self.assertRaises(SystemExit) as raised,
+                    ):
+                        cli.main()
+                    mock_fetch.assert_not_called()
+                    self.assertEqual(raised.exception.code, 2)
+                    self.assertIn(
+                        f'error: --from-file cannot be used with {conflict}.',
+                        stderr.getvalue(),
+                    )
