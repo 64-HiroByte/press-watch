@@ -11,7 +11,8 @@ import sys
 import tempfile
 import time
 import unittest
-from contextlib import redirect_stderr, redirect_stdout
+from collections.abc import Iterator
+from contextlib import contextmanager, redirect_stderr, redirect_stdout
 from unittest.mock import ANY, MagicMock, call, patch
 
 from press_watch_api.commands import _job_lock, _job_supervisor, run_fetch_job as job
@@ -75,7 +76,7 @@ class JobPreparationTest(unittest.TestCase):
             patch.object(Path, 'is_file', autospec=True, return_value=python_exists) as is_file,
             patch.object(job, 'connection_environment') as configure,
             patch.object(job, 'certificate_environment') as certificate,
-            patch.object(job, 'supervise') as supervise,
+            patch.object(job, 'supervise_processes') as supervise,
             patch('subprocess.Popen') as spawn,
             redirect_stderr(io.StringIO()) as output,
         ):
@@ -110,8 +111,9 @@ class JobFetchArgumentsTest(unittest.TestCase):
             patch.object(job, 'connection_environment', return_value={}),
             patch.object(job, 'certificate_environment'),
             patch.dict(os.environ, {'PGSSLROOTCERT': '/unused/ca.crt'}),
-            patch.object(job, 'supervise', return_value=0) as supervise,
+            patch.object(job, 'supervise_processes', return_value=('completed', 0)) as supervise,
             patch('subprocess.Popen') as spawn,
+            redirect_stderr(io.StringIO()),
         ):
             code = job.main(arguments)
 
@@ -119,6 +121,9 @@ class JobFetchArgumentsTest(unittest.TestCase):
         supervise.assert_called_once()
         self.assertIs(supervise.call_args.kwargs['check_only'], False)
         self.assertEqual(supervise.call_args.args[0], expected)
+        self.assertEqual(supervise.call_args.kwargs['lock_command'], [
+            sys.executable, '-m', 'press_watch_api.commands.run_fetch_job', '--lock-worker',
+        ])
         spawn.assert_not_called()
 
     def test_common_argument_errors_precede_connection_setup(self) -> None:
@@ -133,7 +138,7 @@ class JobFetchArgumentsTest(unittest.TestCase):
             with (
                 self.subTest(arguments=arguments),
                 patch.object(job, 'connection_environment') as configure,
-                patch.object(job, 'supervise') as supervise,
+                patch.object(job, 'supervise_processes') as supervise,
                 redirect_stderr(io.StringIO()) as output,
                 self.assertRaises(SystemExit) as error,
             ):
@@ -180,7 +185,7 @@ class JobFailureReportingTest(unittest.TestCase):
                 self.subTest(configured=bool(settings)),
                 patch.dict(os.environ, settings, clear=True),
                 patch.object(job, 'certificate_environment') as certificate,
-                patch.object(job, 'supervise') as supervise,
+                patch.object(job, 'supervise_processes') as supervise,
                 redirect_stdout(io.StringIO()) as stdout,
                 redirect_stderr(io.StringIO()) as output,
             ):
@@ -204,7 +209,9 @@ class JobFailureReportingTest(unittest.TestCase):
                 },
                 clear=True,
             ),
-            patch.object(job, 'supervise', side_effect=OSError('synthetic detail')) as supervise,
+            patch.object(
+                job, 'supervise_processes', side_effect=OSError('synthetic detail'),
+            ) as supervise,
             redirect_stderr(io.StringIO()) as output,
         ):
             code = job.main([])
@@ -216,6 +223,55 @@ class JobFailureReportingTest(unittest.TestCase):
             'job reason=supervisor_failed_save_state_unknown exit_code=1',
         )
         self.assertFalse(Path(supervise.call_args.args[1]['PGSSLROOTCERT']).exists())
+
+    def test_final_report_follows_certificate_cleanup(self) -> None:
+        """CAの後始末後に、監督の結果または後始末の失敗を一度だけ報告すること"""
+        certificate_environment = job.certificate_environment
+        supervisor_results = (
+            ('completed', 0),
+            ('lock_conflict', 3),
+            ('timeout', 124),
+            ('interrupted', 130),
+            ('interrupted', 143),
+        )
+        cases = [(result, False, result) for result in supervisor_results]
+        cases.append((('completed', 0), True, ('configuration_failed', 1)))
+        for supervisor_result, cleanup_fails, (reason, expected_code) in cases:
+            reports_during_cleanup = []
+
+            @contextmanager
+            def observe_certificate_cleanup() -> Iterator[None]:
+                """実際の一時CAを片付けてから出力を観察し、後始末の失敗を模擬
+
+                Yields:
+                    一時CAが設定されている定期取得の実行区間
+
+                Raises:
+                    OSError: 後始末が失敗するケースの模擬例外
+                """
+                with certificate_environment():
+                    yield
+                reports_during_cleanup.append(os.pread(output.fileno(), 4096, 0))
+                if cleanup_fails:
+                    raise OSError('synthetic cleanup failure')
+
+            with (
+                self.subTest(supervisor_result=supervisor_result, cleanup_fails=cleanup_fails),
+                tempfile.TemporaryFile() as output,
+                patch.dict(os.environ, JOB_ENV, clear=True),
+                patch.object(job, 'certificate_environment', observe_certificate_cleanup),
+                patch.object(job, 'supervise_processes', return_value=supervisor_result) as supervise,
+                redirect_stderr(output),
+            ):
+                code = job.main([])
+                supervise.assert_called_once()
+                self.assertEqual(code, expected_code)
+                reports = os.pread(output.fileno(), 4096, 0).splitlines()
+                self.assertEqual(len(reports), 1)
+                self.assertEqual(
+                    reports[0], f'job reason={reason} exit_code={expected_code}'.encode(),
+                )
+                self.assertEqual(reports_during_cleanup, [b''])
 
     def test_monitor_shows_its_warning_and_only_fixed_child_diagnostics(self) -> None:
         """定期取得管理コマンドの警告と記事取得・保存コマンドのエラーが届き、記事取得・保存コマンドがstderrに直接書いた内容は混ざらないこと"""
@@ -424,7 +480,10 @@ class DiagnosticIdentityTest(unittest.TestCase):
             patch.object(job, 'connection_environment', return_value={}),
             patch.object(job, 'certificate_environment'),
             patch.dict(os.environ, {'PGSSLROOTCERT': '/unused/ca.crt'}),
-            patch.object(job, 'supervise', return_value=0) as supervise,
+            patch.object(
+                job, 'supervise_processes', return_value=('database_checked', 0),
+            ) as supervise,
+            redirect_stderr(io.StringIO()) as output,
         ):
             code = job.main([
                 '--check-db-only',
@@ -432,8 +491,12 @@ class DiagnosticIdentityTest(unittest.TestCase):
                 '--expected-db-name', expected[1],
             ])
         self.assertEqual(code, 0)
-        self.assertEqual(supervise.call_args.kwargs['expected_identity'], expected)
+        supervise.assert_called_once()
+        self.assertEqual(supervise.call_args.kwargs['lock_command'], [
+            sys.executable, '-m', 'press_watch_api.commands.run_fetch_job', '--lock-worker', *expected,
+        ])
         self.assertTrue(supervise.call_args.kwargs['check_only'])
+        self.assertEqual(output.getvalue(), 'job reason=database_checked exit_code=0\n')
         with patch.object(job, 'lock_worker', return_value=1) as worker:
             self.assertEqual(job.main(['--lock-worker', *expected]), 1)
         worker.assert_called_once_with(expected)
