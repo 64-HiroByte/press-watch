@@ -10,7 +10,7 @@ import sys
 import tempfile
 import time
 import unittest
-from contextlib import redirect_stderr
+from contextlib import redirect_stderr, redirect_stdout
 from unittest.mock import MagicMock, patch
 
 from press_watch_api.commands import run_fetch_job as job
@@ -170,17 +170,26 @@ class JobFailureReportingTest(unittest.TestCase):
     """接続準備と取得の監視で異なる失敗理由を返すこと"""
 
     def test_invalid_configuration_stops_before_supervisor(self) -> None:
-        """接続設定が不十分なら実行管理処理を始めず設定エラーを報告すること"""
-        with (
-            patch.dict(os.environ, {}, clear=True),
-            patch.object(job, 'supervise') as supervise,
-            redirect_stderr(io.StringIO()) as output,
-        ):
-            code = job.main([])
+        """設定不足やTLS指定の不備ではCA配置と監督を始めず、固定の診断だけを出すこと"""
+        for settings in ({}, {
+            'DATABASE_URL': 'postgresql://writer:example@db.invalid/postgres?sslmode=require',
+            'PRESSWATCH_DB_CA_CERT': 'synthetic-ca',
+        }):
+            with (
+                self.subTest(configured=bool(settings)),
+                patch.dict(os.environ, settings, clear=True),
+                patch.object(job, 'certificate_environment') as certificate,
+                patch.object(job, 'supervise') as supervise,
+                redirect_stdout(io.StringIO()) as stdout,
+                redirect_stderr(io.StringIO()) as output,
+            ):
+                code = job.main([])
 
-        self.assertEqual(code, 1)
-        supervise.assert_not_called()
-        self.assertEqual(output.getvalue().strip(), 'job reason=configuration_failed exit_code=1')
+            self.assertEqual(code, 1)
+            certificate.assert_not_called()
+            supervise.assert_not_called()
+            self.assertEqual(stdout.getvalue(), '')
+            self.assertEqual(output.getvalue(), 'job reason=configuration_failed exit_code=1\n')
 
     def test_supervisor_failure_reports_runtime_error_and_removes_ca(self) -> None:
         """監視中に発生した例外の詳細を出さず、一時的なCA証明書を削除して設定を復元すること"""

@@ -331,10 +331,8 @@ def _interrupted_saves(
             import os
             import sys
 
-            from press_watch_api.commands.run_fetch_job import (
-                connection_environment,
-                supervise,
-            )
+            from press_watch_api.commands._job_connection import connection_environment
+            from press_watch_api.commands.run_fetch_job import supervise
             from press_watch_api.db_tls import certificate_environment
 
             with certificate_environment():
