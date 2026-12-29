@@ -6,7 +6,6 @@ import importlib.util
 import io
 import os
 import signal
-import shutil
 import socket
 import subprocess
 import sys
@@ -25,6 +24,7 @@ from ._cli_diagnostics import (
     write_nonblocking,
 )
 from ._fetch_arguments import build_fetch_parser, validate_fetch_args
+from ._scraper_cli import scraper_is_ready
 
 LOCK_KEY = 0x5052455353574154
 PR_SET_CHILD_SUBREAPER = 36
@@ -407,7 +407,6 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 2
         expected = (arguments[1], arguments[2]) if len(arguments) == 3 else None
         return _lock_worker(expected)
-    from press_watch_api.commands import fetch_and_save_env_press as fetch
     error_output = sys.stderr
     if error_output is not None and not isinstance(error_output, io.StringIO):
         error_output = _DiagnosticStream(error_output.fileno())
@@ -442,8 +441,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         required_modules = ('psycopg', 'sqlalchemy')
         if (
             not all(importlib.util.find_spec(name) for name in required_modules)
-            or not shutil.which('uv')
-            or not (fetch._scraper_package_dir() / '.venv/bin/python').is_file()
+            or not scraper_is_ready()
         ):
             _report('dependencies_missing', 1)
             return 1
@@ -455,7 +453,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         with certificate_environment():
             env['PGSSLROOTCERT'] = os.environ['PGSSLROOTCERT']
             try:
-                fetch_command = [sys.executable, '-m', fetch.__name__, *rest]
+                fetch_command = [
+                    sys.executable, '-m', 'press_watch_api.commands.fetch_and_save_env_press', *rest,
+                ]
                 return supervise(
                     fetch_command,
                     env, check_only=options.check_db_only,

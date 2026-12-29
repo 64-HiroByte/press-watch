@@ -18,7 +18,7 @@ from integration_tests.run_real_snapshot import (
     load_real_snapshot,
 )
 from integration_tests.sql_statement_counter import count_save_sql_statements
-from press_watch_api.commands.fetch_and_save_env_press import ScraperCliRelease
+from press_watch_api.commands._scraper_cli import ScraperCliRelease
 from press_watch_api.dependencies import get_db_session
 from press_watch_api.main import app
 from press_watch_api.services.fixed_category_csv import load_fixed_category_seed

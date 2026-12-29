@@ -9,11 +9,8 @@ from sqlalchemy.orm import Session
 
 from integration_tests.database import prepare_test_database
 from integration_tests.sql_statement_counter import count_save_sql_statements
-from press_watch_api.commands.fetch_and_save_env_press import (
-    CollectedPressReleases,
-    ScraperCliRelease,
-    main,
-)
+from press_watch_api.commands._scraper_cli import CollectedPressReleases, ScraperCliRelease
+from press_watch_api.commands.fetch_and_save_env_press import main
 from press_watch_api.models.fixed_category import (
     FixedCategory,
     FixedCategoryKeyword,

@@ -54,6 +54,43 @@ class JobPreparationTest(unittest.TestCase):
         spawn.assert_not_called()
         self.assertIn('prepared', output.getvalue())
 
+    def test_prepare_without_uv_stops_before_connection_setup(self) -> None:
+        """uvだけが見つからなければ依存不足を報告し、接続準備や子の起動をしないこと"""
+        self._assert_missing_dependency(uv=None, python_exists=True)
+
+    def test_prepare_without_scraper_python_stops_before_connection_setup(self) -> None:
+        """scraper用Pythonだけがなければ依存不足を報告し、接続準備や子の起動をしないこと"""
+        self._assert_missing_dependency(uv='/unused/uv', python_exists=False)
+
+    def _assert_missing_dependency(self, *, uv: str | None, python_exists: bool) -> None:
+        """探索結果を個別に差し替え、準備失敗の診断と後続処理の未実行を確認
+
+        Args:
+            uv: uvの探索結果。見つからない場合はNone
+            python_exists: scraper用Pythonの配置確認結果
+        """
+        with (
+            patch('shutil.which', return_value=uv) as which,
+            patch.object(Path, 'is_file', autospec=True, return_value=python_exists) as is_file,
+            patch.object(job, 'connection_environment') as configure,
+            patch.object(job, 'certificate_environment') as certificate,
+            patch.object(job, 'supervise') as supervise,
+            patch('subprocess.Popen') as spawn,
+            redirect_stderr(io.StringIO()) as output,
+        ):
+            code = job.main(['--prepare-only'])
+
+        self.assertEqual(code, 1)
+        self.assertEqual(output.getvalue(), 'job reason=dependencies_missing exit_code=1\n')
+        which.assert_called_once_with('uv')
+        if uv is not None:
+            root = Path(__file__).resolve().parents[3]
+            is_file.assert_called_once_with(root / 'packages/scraper/.venv/bin/python')
+        configure.assert_not_called()
+        certificate.assert_not_called()
+        supervise.assert_not_called()
+        spawn.assert_not_called()
+
 
 class JobFetchArgumentsTest(unittest.TestCase):
     """定期取得から記事取得・保存コマンドへ渡す引数を検証"""

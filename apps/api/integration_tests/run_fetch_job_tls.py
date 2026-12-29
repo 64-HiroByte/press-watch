@@ -301,6 +301,7 @@ def _interrupted_saves(
             from sqlalchemy.orm import Session
 
             from press_watch_api.commands import fetch_and_save_env_press as fetch
+            from press_watch_api.commands._scraper_cli import CollectedPressReleases, ScraperCliRelease
 
             original = Session.commit
 
@@ -315,10 +316,10 @@ def _interrupted_saves(
 
 
             Session.commit = commit
-            release = fetch.ScraperCliRelease(
+            release = ScraperCliRelease(
                 '大気の合成検証', date(2026, 11, 1), {source!r}, (),
             )
-            result = fetch.CollectedPressReleases('synthetic', (release,), (), None)
+            result = CollectedPressReleases('synthetic', (release,), (), None)
             raise SystemExit(
                 fetch.main(
                     ['--from-file', '/unused'],

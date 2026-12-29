@@ -10,6 +10,34 @@ FINAL_ERROR = 'error: final error'
 NATIVE_STDERR_MARKER = 'dummy-private-native'
 
 
+def spawn_fake_process(process, diagnostics: bytes = b""):
+    """子プロセスの診断出力を模擬し、実際のパイプで親プロセスに渡す
+
+    Args:
+        process: Popenの戻り値として使う、子プロセスを模擬したオブジェクト
+        diagnostics: 診断用パイプに書き込むデータ
+
+    Returns:
+        Popenの差し替え用関数
+    """
+    def spawn(_command, *, pass_fds, **_options):
+        """テスト用の診断メッセージを書き込み、子プロセスを表すオブジェクトを返す
+
+        Args:
+            _command: 子プロセスの実行引数
+            pass_fds: 渡された診断用FD
+            **_options: この模擬では使わない起動設定
+
+        Returns:
+            起動したものとして扱う模擬プロセス
+        """
+        process.args = _command
+        os.write(pass_fds[0], diagnostics)
+        return process
+
+    return spawn
+
+
 def emit_scraper_output(scenario: str, diagnostic_fd: int) -> int:
     """scraperの出力を模擬し、標準エラー出力と診断用パイプを使い分ける
 

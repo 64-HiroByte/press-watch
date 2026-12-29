@@ -8,14 +8,9 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
-from press_watch_api.commands import fetch_and_save_env_press
-from press_watch_api.services import (
-    fixed_category_classification as classification,
-)
-from press_watch_api.commands.fetch_and_save_env_press import (
-    CollectedPressReleases,
-    main,
-)
+from press_watch_api.commands import _scraper_process, fetch_and_save_env_press
+from press_watch_api.commands._scraper_cli import CollectedPressReleases, ScraperFailure
+from press_watch_api.commands.fetch_and_save_env_press import main
 
 from api_test_constants import (
     ENV_PRESS_INDEX_URL as INDEX_URL,
@@ -24,17 +19,6 @@ from api_test_constants import (
 
 class FetchAndSaveCommandTest(unittest.TestCase):
     """記事取得・保存コマンドの引数検証・初期化・エラー診断のテスト"""
-
-    def setUp(self) -> None:
-        """分類ルールを固定し、テスト終了時にpatchを自動復元"""
-
-        self.rule_loader = self.enterContext(
-            patch.object(
-                classification,
-                "load_fixed_category_rules",
-                return_value=((51, "大気"),),
-            ),
-        )
 
     def test_archive_without_pages_is_rejected_before_save(self) -> None:
         """月別巡回でページを認識できない場合は保存Sessionを作らないこと"""
@@ -69,10 +53,10 @@ class FetchAndSaveCommandTest(unittest.TestCase):
         )
         with (
             patch.object(
-                fetch_and_save_env_press,
-                '_run_scraper_process',
+                _scraper_process,
+                'run_scraper_process',
                 return_value=completed,
-            ),
+            ) as run,
             patch.object(fetch_and_save_env_press, 'save_press_releases') as save,
         ):
             code = main(
@@ -83,6 +67,7 @@ class FetchAndSaveCommandTest(unittest.TestCase):
             )
         self.assertEqual(code, 1)
         self.assertEqual(stdout.getvalue(), '')
+        run.assert_called_once()
         self.assertIn('RobotsCheckError', stderr.getvalue())
         session_factory.assert_not_called()
         save.assert_not_called()
@@ -222,7 +207,7 @@ class FetchAndSaveCommandTest(unittest.TestCase):
             Raises:
                 ScraperFailure: scraperの異常終了を通知
             """
-            raise fetch_and_save_env_press.ScraperFailure(
+            raise ScraperFailure(
                 1, "error: exception=InvalidPressReleaseUrlError reason=invalid press release URL"
             )
 

@@ -19,8 +19,9 @@ cd ../..
 | --- | --- |
 | `test_fetch_and_save_command.py` | 引数検証、DB設定、取得失敗の診断 |
 | `test_fetch_and_save_transaction.py` | Sessionの管理、commit・rollback・close、commit後の出力 |
-| `test_fetch_and_save_scraper.py` | scraperの子プロセス、JSON復元、取得結果と診断用パイプの出力、一時ファイル |
-| `test_cli_diagnostics.py` | CLI起動時の診断、標準ストリームの欠落・切断・詰まり、結果出力の障害 |
+| `test_fetch_and_save_scraper.py` | scraperの起動条件、引数・環境変数、JSON復元、進捗・失敗の伝達、一時ファイル |
+| `test_scraper_process.py` | 子プロセスの標準出力と診断用パイプの読取り、停止と回収 |
+| `test_cli_diagnostics.py` | CLI起動時の診断、FD切り替え失敗時の後始末、標準ストリームの欠落・切断・詰まり、結果出力の障害 |
 
 報道発表の保存と一覧APIは、次のテストで確認します。
 
@@ -34,11 +35,13 @@ cd ../..
 APIとscraperのテストでは、テスト本体を各`tests/test_*.py`、共有する補助コードや子プロセスから実行する補助コードを`tests/*_support.py`に置きます。
 HTMLやJSONなどの入力データは`tests/fixtures/`に置きます。
 
-特定のファイルだけ実行する場合も、`discover`にファイル名を指定します。
+トランザクション、子プロセス制御、診断を個別に確認する場合は、次のようにファイル名を指定します。
 
 ```bash
 cd apps/api
 PYTHONPATH=src uv run --locked --no-env-file python -m unittest discover -s tests -p 'test_fetch_and_save_transaction.py'
+PYTHONPATH=src uv run --locked --no-env-file python -m unittest discover -s tests -p 'test_scraper_process.py'
+PYTHONPATH=src uv run --locked --no-env-file python -m unittest discover -s tests -p 'test_cli_diagnostics.py'
 cd ../..
 ```
 
@@ -1513,7 +1516,7 @@ Basic認証の2変数とテスト用時計の設定は渡さず、各サーバ�
 
 `apps/api` と `packages/scraper` の必要なソース、`pyproject.toml`、`uv.lock` を元の相対パスでコピーし、両方で `uv sync --locked` を実行します。
 準備確認用の `uv` を `PATH` に含め、`apps/api/tests` には下記5モジュールと `api_test_constants.py`、`fetch_cli_subprocess_support.py`、`fetch_job_subprocess_support.py`、`fetch_job_worker_subprocess_support.py`、`scraper_subprocess_support.py` を用意します。
-実際のscraperを起動する進捗出力テストでは子のuvに隔離設定が引き継がれないため、診断テストは4件に絞ります。
+実際のscraperを起動する進捗出力テストでは子のuvに隔離設定が引き継がれないため、診断テストはFD切り替え失敗時の後始末を含む5件に絞ります。
 隔離コピーのルートから次のコマンドを実行します。
 
 ```bash
@@ -1523,6 +1526,7 @@ Basic認証の2変数とテスト用時計の設定は渡さず、各サーバ�
   suite=test_cli_diagnostics.CliDiagnosticBoundaryTest
   UV_OFFLINE=1 PYTHONPATH=src:tests uv run --locked --no-env-file python -B -m unittest -v \
     test_run_fetch_job test_fetch_and_save_command test_fetch_and_save_transaction test_job_tls \
+    "$suite.test_replace_with_devnull_closes_fd_when_dup2_fails" \
     "$suite.test_argument_diagnostics_do_not_repeat_input" \
     "$suite.test_missing_stderr_does_not_redirect_parser_diagnostics_to_stdout" \
     "$suite.test_unwritable_stdout_reports_committed_result_failure" \
@@ -1530,6 +1534,7 @@ Basic認証の2変数とテスト用時計の設定は渡さず、各サーバ�
 )
 ```
 
+2026年12月21日の検証では、FD切り替え失敗のテストはトランザクションに含まれていました。
 定期取得管理コマンド12件、記事取得・保存コマンド10件、トランザクション20件、TLS設定5件、診断4件の計51件が成功し、Linux専用の `SupervisorTest` 11件はスキップしました。
 既知URLの読取り・保存・commitで同じ `StatementError` を発生させた3件は、いずれもJSONがなく、`database operation failed` と終了コード1を確認しました。
 別のテストではcommit後にJSONも診断も出力できず、終了コード1になることを確認しました。

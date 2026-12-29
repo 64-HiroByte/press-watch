@@ -5,6 +5,7 @@ from sqlalchemy.exc import IntegrityError, SQLAlchemyError, StatementError
 from press_watch_api.services.fixed_category_classification import FixedCategoryClassificationError
 
 from ._cli_diagnostics import write_error_line as _write_error_line
+from ._scraper_cli import ScraperFailure
 from ._scraper_process import (
     SCRAPER_DIAGNOSTIC_READ_FAILED,
     SCRAPER_PROGRESS_OUTPUT_FAILED,
@@ -22,22 +23,6 @@ DATABASE_CONFIGURATION_FAILED_REASON = (
 DATABASE_OPERATION_FAILED_REASON = "database operation failed"
 
 
-class ScraperFailure(RuntimeError):
-    """scraperの終了コードと専用パイプで受け取ったエラーメッセージを保持する例外"""
-
-    def __init__(self, code: int, diagnostic: str):
-        """scraperの異常終了を伝えるメッセージの組み立て
-
-        Args:
-            code: scraperの終了コード
-            diagnostic: 専用パイプで受け取ったエラーメッセージ
-        """
-        self.diagnostic = f"{SCRAPER_COMMAND_FAILED_REASON}: exit_code={code}"
-        if diagnostic:
-            self.diagnostic += f" stderr={diagnostic}"
-        super().__init__(self.diagnostic)
-
-
 def print_runtime_error(
     output: object,
     target: str,
@@ -52,7 +37,9 @@ def print_runtime_error(
     """
 
     if isinstance(exc, ScraperFailure):
-        reason = exc.diagnostic
+        reason = f"{SCRAPER_COMMAND_FAILED_REASON}: exit_code={exc.code}"
+        if exc.diagnostic:
+            reason += f" stderr={exc.diagnostic}"
     elif isinstance(exc, FixedCategoryClassificationError):
         allowed_reasons = (
             ("fixed category CSV could not be loaded",),
