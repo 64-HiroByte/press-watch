@@ -54,6 +54,16 @@ PYTHONPATH=src:tests uv run --locked --no-env-file python -m unittest \
 cd ../..
 ```
 
+[実データ統合テスト](../apps/api/integration_tests/test_real_snapshot.py)の[情報保護用の補助処理](../apps/api/integration_tests/real_snapshot_execution_support.py)は、合成データとMockで個別に確認できます。
+[情報保護テスト](../apps/api/tests/test_real_snapshot_execution_safety.py)では、保存とcommitの分担、一覧APIに渡す条件と取得時間、失敗時に元の例外の詳細や記事・URL・応答の内容を診断に出さないことを確認します。
+この確認には実データもDBも不要です。
+
+```bash
+cd apps/api
+PYTHONPATH=src uv run --locked --no-env-file python -m unittest discover -s tests -p 'test_real_snapshot_execution_safety.py'
+cd ../..
+```
+
 ## scraper unittestを実行する
 
 scraperのテストはAPIと別のディレクトリで実行します。
