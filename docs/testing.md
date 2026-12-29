@@ -1353,8 +1353,9 @@ PYTHONPATH=src uv run --locked --no-env-file python -m press_watch_api.commands.
 [接続設定の単体テスト](../apps/api/tests/test_job_tls.py)では、[定期取得の接続設定](../apps/api/src/press_watch_api/commands/_job_connection.py)がDirect接続用URLとCAを検証し、親のlibpq設定とロック用FDを除いて接続・SQL待ち時間を設定することを確認する。
 [一時CAの配置処理](../apps/api/src/press_watch_api/db_tls.py)については、正常終了時と例外時のファイル削除と環境変数の復元を確認する。
 
-ロック保持プロセスの動作を模擬するテストは、DBや外部サイトに接続しない。
-接続設定の検証、競合見送り、時間切れ、応答停止、SIGTERM時の終了順序、出力詰まりを確認する。
+[定期取得の単体テスト](../apps/api/tests/test_run_fetch_job.py)では、[ロック保持処理](../apps/api/src/press_watch_api/commands/_job_lock.py)のDB接続と通信路を模擬する。
+接続主体が異なる場合にロックを取らないこと、取得SQLの引数が旧版の固定値 `0x5052455353574154` と一致すること、同じ接続での死活確認、競合・失敗の通知と終了時の解放を確認する。
+監督側ではロック保持プロセスを模擬し、競合見送り、時間切れ、応答停止、SIGTERM時の終了順序、出力詰まりを確認する。
 実際のPostgreSQL advisory lock、TLS handshake、保存ロールの実効権限、RailwayのSIGTERM・Cronは別の統合・実環境確認が必要となる。
 APIでは、CA証明書を省略できること、空の値を拒否すること、処理後に元の設定へ戻ることを確認する。
 Docker・隔離DB・必要イメージやツールの取得は承認範囲を確認してから行う。

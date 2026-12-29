@@ -11,9 +11,9 @@ import tempfile
 import time
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, call, patch
 
-from press_watch_api.commands import run_fetch_job as job
+from press_watch_api.commands import _job_lock, run_fetch_job as job
 
 from fetch_cli_subprocess_support import CLI_ENV, RESULT_MARKER, full_pipe
 
@@ -280,53 +280,119 @@ class DiagnosticIdentityTest(unittest.TestCase):
             with self.subTest(actual=actual):
                 code, connection, channel = self.run_worker(actual)
                 self.assertEqual(code, 1)
-                self.assertEqual(connection.execute.call_count, 1)
+                connection.execute.assert_called_once_with('SELECT current_user, current_database()')
                 channel.send.assert_called_once_with(b'failed')
                 channel.close.assert_called_once()
 
     def test_matching_identity_checks_and_releases_lock(self) -> None:
-        """承認したDB・ロールなら同じ接続で照合してからロックを取得すること"""
+        """主体の照合後に旧版と同じキーでロックし、停止要求で終了すること"""
         code, connection, channel = self.run_worker(
             ('presswatch_fetch_writer', 'postgres'),
         )
         self.assertEqual(code, 0)
-        self.assertEqual(connection.execute.call_count, 2)
-        self.assertEqual(
-            connection.execute.call_args_list[0].args,
-            ('SELECT current_user, current_database()',),
-        )
-        self.assertIn(
-            'pg_try_advisory_lock', connection.execute.call_args_list[1].args[0],
-        )
+        self.assertEqual(connection.execute.call_args_list, [
+            call('SELECT current_user, current_database()'),
+            call('SELECT pg_try_advisory_lock(%s)', (0x5052455353574154,)),
+        ])
         channel.send.assert_called_once_with(b'locked')
-        connection.__exit__.assert_called_once()
+        channel.recv.assert_called_once_with(100)
+
+    def test_conflict_exits_without_waiting_for_stop(self) -> None:
+        """通常取得でロックが競合した場合は競合だけを通知し、停止要求を待たずに終了すること"""
+        code, connection, channel = self.run_worker(locked=False)
+        self.assertEqual(code, 0)
+        connection.execute.assert_called_once_with(
+            'SELECT pg_try_advisory_lock(%s)', (0x5052455353574154,),
+        )
+        channel.send.assert_called_once_with(b'conflict')
+        channel.recv.assert_not_called()
+
+    def test_heartbeat_uses_locked_session(self) -> None:
+        """同じ接続で死活を確認し、応答を通知した後も停止要求までロックを保持すること"""
+        code, _, channel = self.run_worker(messages=(TimeoutError, b'stop'))
+        self.assertEqual(code, 0)
+        self.assertEqual(channel.method_calls, [
+            call.settimeout(5),
+            call.execute('SELECT pg_try_advisory_lock(%s)', (0x5052455353574154,)),
+            call.send(b'locked'),
+            call.recv(100),
+            call.execute('SELECT 1'),
+            call.send(b'alive'),
+            call.recv(100),
+            call.release(None, None, None),
+            call.close(),
+        ])
+
+    def test_heartbeat_failure_reports_only_failure_after_lock(self) -> None:
+        """死活確認に失敗したら接続を閉じ、例外の内容を含めず失敗を通知すること"""
+        code, connection, channel = self.run_worker(
+            messages=(TimeoutError,), heartbeat=OSError('synthetic detail'),
+        )
+        self.assertEqual(code, 1)
+        connection.execute.assert_called_with('SELECT 1')
+        self.assertEqual(channel.send.call_args_list, [call(b'locked'), call(b'failed')])
+
+    def test_broken_channel_during_notification(self) -> None:
+        """ロック取得も失敗も通知できない場合に例外を漏らさず異常終了すること"""
+        code, _, channel = self.run_worker(send_error=BrokenPipeError('synthetic detail'))
+        self.assertEqual(code, 1)
+        self.assertEqual(channel.send.call_args_list, [call(b'locked'), call(b'failed')])
+        channel.recv.assert_not_called()
 
     def run_worker(
-        self, actual: tuple[str, str],
+        self,
+        actual: tuple[str, str] | None = None,
+        *,
+        locked: bool = True,
+        messages: tuple = (b'stop',),
+        heartbeat: tuple[int] | Exception = (1,),
+        send_error: OSError | None = None,
     ) -> tuple[int, MagicMock, MagicMock]:
-        """実DBとsocketを置換して接続主体の判定結果を取得
+        """DBと通信路を模擬し、接続条件と終了時の後始末を確認
 
         Args:
-            actual: 接続先から返すロール名とDB名
+            actual: 診断で返すロール名とDB名、通常取得ではNone
+            locked: ロック取得SQLの結果
+            messages: 監督側からの受信結果または例外を発生順に指定
+            heartbeat: 死活確認の取得行または例外
+            send_error: 指定時はすべての通知で発生させる例外
 
         Returns:
-            終了コード、接続Mock、通信路Mock
+            終了コード、接続Mock、SQL実行と接続終了も記録する通信路Mock
         """
         connection = MagicMock()
         connection.__enter__.return_value = connection
-        connection.execute.return_value.fetchone.side_effect = [actual, (True,)]
+        rows = [] if actual is None else [actual]
+        connection.execute.return_value.fetchone.side_effect = [*rows, (locked,), heartbeat]
         channel = MagicMock()
-        channel.recv.return_value = b'stop'
+        # 停止要求より前にセッションロックを解放していないか、通信と同じ履歴で確認する。
+        channel.attach_mock(connection.execute, 'execute')
+        channel.attach_mock(connection.__exit__, 'release')
+        channel.recv.side_effect = messages
+        channel.send.side_effect = send_error
+        expected = None if actual is None else ('presswatch_fetch_writer', 'postgres')
         with (
             patch.dict(os.environ, {
                 'DATABASE_URL': 'postgresql://writer:example@db.invalid/postgres',
                 'PGSSLROOTCERT': '/unused/ca.crt',
                 'PRESSWATCH_LOCK_FD': '10',
             }, clear=True),
-            patch('psycopg.connect', return_value=connection),
-            patch.object(job.socket, 'socket', return_value=channel),
+            patch('psycopg.connect', return_value=connection) as connect,
+            patch.object(_job_lock.socket, 'socket', return_value=channel) as open_channel,
+            redirect_stdout(io.StringIO()) as stdout,
+            redirect_stderr(io.StringIO()) as stderr,
         ):
-            code = job._lock_worker(('presswatch_fetch_writer', 'postgres'))
+            code = _job_lock.lock_worker(expected)
+        self.assertEqual((stdout.getvalue(), stderr.getvalue()), ('', ''))
+        open_channel.assert_called_once_with(fileno=10)
+        channel.settimeout.assert_called_once_with(5)
+        connect.assert_called_once_with(
+            host='db.invalid', port=5432, dbname='postgres', user='writer', password='example',
+            sslmode='verify-full', sslrootcert='/unused/ca.crt', connect_timeout=5,
+            options='-c statement_timeout=5000 -c lock_timeout=5000', autocommit=True,
+        )
+        connection.__exit__.assert_called_once()
+        channel.close.assert_called_once()
         return code, connection, channel
 
     def test_diagnostic_requires_both_expectations_before_starting(self) -> None:
@@ -367,7 +433,7 @@ class DiagnosticIdentityTest(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(supervise.call_args.kwargs['expected_identity'], expected)
         self.assertTrue(supervise.call_args.kwargs['check_only'])
-        with patch.object(job, '_lock_worker', return_value=1) as worker:
+        with patch.object(job, 'lock_worker', return_value=1) as worker:
             self.assertEqual(job.main(['--lock-worker', *expected]), 1)
         worker.assert_called_once_with(expected)
 

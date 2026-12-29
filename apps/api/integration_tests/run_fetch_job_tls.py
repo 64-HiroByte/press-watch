@@ -18,6 +18,7 @@ from sqlalchemy.orm import sessionmaker
 import press_watch_api.models  # noqa: F401
 from press_watch_api.models.base import Base
 from press_watch_api.commands import run_fetch_job as job
+from press_watch_api.commands._job_lock import LOCK_KEY
 from press_watch_api.commands.seed_fixed_categories import main as seed
 from press_watch_api.config import DATABASE_URL_ENV
 
@@ -177,11 +178,11 @@ def _verify_database(
                     },
                 ):
                     assert job.main(CHECK_DATABASE_ARGS) == 1
-            admin.execute('SELECT pg_advisory_lock(%s)', (job.LOCK_KEY,))
+            admin.execute('SELECT pg_advisory_lock(%s)', (LOCK_KEY,))
             try:
                 assert job.main(CHECK_DATABASE_ARGS) == 3
             finally:
-                admin.execute('SELECT pg_advisory_unlock(%s)', (job.LOCK_KEY,))
+                admin.execute('SELECT pg_advisory_unlock(%s)', (LOCK_KEY,))
             command = [
                 '--from-file',
                 str(ROOT / 'infra/fixtures/api-validation-press.html'),
