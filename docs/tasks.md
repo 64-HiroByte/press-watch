@@ -571,8 +571,8 @@ READMEと構成図に分割後の構成を反映できるよう、Phase 9の仕�
 - [x] [グループ1完了時に作業効率を評価する](python-refactoring.md#レビューとグループ1完了時の見直し)
 - [x] [全体の依存関係・回帰検証・変更範囲を確認する](python-refactoring.md#統合前の確認)
 - [x] READMEと関連文書を点検し、必要な更新を行う
-- [ ] [最新の `main` と専用Phaseの組み合わせに対するCIの成功を確認する](python-refactoring.md#統合直前のci照合)
-- [ ] [承認後に `main` へ統合し、統合後のCIの成功を確認する](python-refactoring.md#統合後の完了記録)
+- [x] [最新の `main` と専用Phaseの組み合わせに対するCIの成功を確認する](python-refactoring.md#統合直前のci照合)
+- [x] [承認後に `main` へ統合し、統合後のCIの成功を確認する](python-refactoring.md#統合後の完了記録)
 
 ---
 
