@@ -70,6 +70,7 @@ def lock_worker(expected_identity: tuple[str, str] | None = None) -> int:
             if channel is not None:
                 channel.send(b'failed')
         except OSError:
+            # 監督側に通知できなくても、終了コードで失敗を伝える。
             pass
         return 1
     finally:

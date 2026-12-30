@@ -546,15 +546,38 @@ class SupervisorContractTest(unittest.TestCase):
                     stderr.getvalue(), 'job reason=supervisor_failed_save_state_unknown exit_code=1\n',
                 )
 
+    def test_group_check_after_reaping(self) -> None:
+        """回収できる子を順に回収し、PIDが0でも子がいなくてもグループの存続を確認すること"""
+        worker = MagicMock(pid=123, returncode=0)
+        for stop in ((0, 0), ChildProcessError):
+            results = [(124, 0), (125, 0), stop]
+            with (
+                self.subTest(stop=stop),
+                patch.object(os, 'waitpid', side_effect=results) as waitpid,
+                patch.object(os, 'killpg') as killpg,
+            ):
+                events = MagicMock()
+                events.attach_mock(waitpid, 'waitpid')
+                events.attach_mock(killpg, 'killpg')
+                self.assertTrue(_job_supervisor._group_alive(worker))
+                self.assertEqual(
+                    events.mock_calls,
+                    [call.waitpid(-123, os.WNOHANG)] * 3
+                    + [call.killpg(123, 0)],
+                )
+
     def test_report_follows_lock_cleanup(self) -> None:
-        """取得終了後に残った子孫を回収してから解放を要求し、解放結果を含めて一度だけ報告すること"""
-        for status, release, expected, reason in (
-            (0, 0, 0, 'completed'),
-            (1, 0, 1, 'acquisition_failed_save_state_unknown'),
-            (0, 1, 1, 'lock_cleanup_failed_save_state_unknown'),
+        """解放要求の送信失敗時も終了を待ち、取得失敗を優先して結果を一度だけ報告すること"""
+        for status, release, send_error, expected, reason in (
+            (0, 0, None, 0, 'completed'),
+            (1, 0, None, 1, 'acquisition_failed_save_state_unknown'),
+            (0, 1, None, 1, 'lock_cleanup_failed_save_state_unknown'),
+            (0, 0, OSError, 0, 'completed'),
+            (1, 1, None, 1, 'acquisition_failed_save_state_unknown'),
         ):
             parent, child = MagicMock(), MagicMock()
             parent.recv.return_value = b'locked'
+            parent.send.side_effect = send_error
             child.fileno.return_value = 10
             lock = MagicMock(returncode=None)
             lock.poll.return_value = None
@@ -578,7 +601,9 @@ class SupervisorContractTest(unittest.TestCase):
             events.attach_mock(parent.send, 'send')
             events.attach_mock(lock.wait, 'wait')
             with (
-                self.subTest(status=status, release=release),
+                self.subTest(
+                    status=status, release=release, send_error=send_error,
+                ),
                 patch.object(_job_supervisor.socket, 'socketpair', return_value=(parent, child)),
                 patch('subprocess.Popen', side_effect=[lock, worker]) as spawn,
                 patch.object(_job_supervisor, '_signal_group'),
