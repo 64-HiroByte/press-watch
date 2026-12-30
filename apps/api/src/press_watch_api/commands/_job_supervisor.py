@@ -44,11 +44,16 @@ def _group_alive(process: subprocess.Popen) -> bool:
     """
     process.poll()
     if process.returncode is not None:
-        try:
-            while os.waitpid(-process.pid, os.WNOHANG)[0]:
-                pass
-        except ChildProcessError:
-            pass
+        # 監督側が引き取った子孫のうち、終了済みのものを1件ずつ回収する。
+        while True:
+            try:
+                pid, _ = os.waitpid(-process.pid, os.WNOHANG)
+            except ChildProcessError:
+                # このグループに監督側が待てる子はもういない。
+                break
+            if pid == 0:
+                # 子は残っているが、今すぐ回収できるものはない。
+                break
     try:
         os.killpg(process.pid, 0)
         return True
@@ -195,23 +200,20 @@ def supervise_processes(
             while _group_alive(worker) and time.monotonic() < until:
                 time.sleep(.02)
             _signal_group(worker, signal.SIGKILL)
-            # 取得プロセスと同じグループの全プロセスを回収してから、ロックの解放を要求する。
+            # 次のジョブと取得処理が重ならないよう、回収を終えるまで解放を要求しない。
             while _group_alive(worker):
                 time.sleep(.02)
         if lock_process is not None:
             try:
                 parent.send(b'stop')
             except OSError:
+                # 送信の失敗だけではロック保持プロセスが終了したか分からない。
                 pass
+            # 後始末の失敗で、既に確定した取得失敗や中断の理由を上書きしない。
             try:
-                lock_release_timeout = max(
-                    0,
-                    min(
-                        RESPONSE_SECONDS + .2,
-                        cleanup_deadline - time.monotonic(),
-                    ),
-                )
-                lock_process.wait(timeout=lock_release_timeout)
+                remaining = cleanup_deadline - time.monotonic()
+                release_timeout = max(0, min(RESPONSE_SECONDS + .2, remaining))
+                lock_process.wait(timeout=release_timeout)
             except subprocess.TimeoutExpired:
                 lock_process.kill()
                 lock_process.wait()

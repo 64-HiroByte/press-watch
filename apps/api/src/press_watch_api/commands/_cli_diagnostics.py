@@ -102,6 +102,7 @@ def write_text(output, message: str) -> None:
             raise BlockingIOError('incomplete CLI output')
         output.flush()
     except (OSError, ValueError, AttributeError):
+        # 再出力の防止に失敗しても、呼び出し側には元の出力エラーを返す。
         if output is not None and output is sys.__stdout__:
             try:
                 replace_with_devnull(output.fileno())
@@ -121,6 +122,7 @@ def write_error_line(output: TextIO | _DiagnosticStream | None, message: str) ->
         if output is not None:
             write_text(output, f'{message}\n')
     except (OSError, ValueError, AttributeError):
+        # 診断先の障害でコマンドの終了理由を変えない。
         pass
 
 

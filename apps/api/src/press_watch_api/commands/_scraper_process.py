@@ -163,6 +163,7 @@ def _stop_process(process: subprocess.Popen[str]) -> None:
         process: 終了・回収する子プロセス
     """
 
+    # terminateやkillの直前に子が終了していても、waitで回収する。
     try:
         process.terminate()
     except ProcessLookupError:

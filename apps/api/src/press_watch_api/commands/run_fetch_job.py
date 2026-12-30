@@ -65,6 +65,7 @@ def _report(reason: str, code: int) -> None:
     try:
         write_nonblocking(sys.stderr.fileno(), message)
     except (OSError, ValueError):
+        # 終了報告は再試行せず、確定した終了コードを維持する。
         pass
 
 
