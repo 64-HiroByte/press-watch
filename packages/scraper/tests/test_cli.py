@@ -24,14 +24,14 @@ from cli_test_support import (
     _run_cli,
     _url_args,
 )
+from scraper_test_constants import (
+    ENV_APRIL_ARCHIVE_URL,
+    ENV_FIRST_RELEASE_URL,
+    ENV_MAY_ARCHIVE_URL,
+    ENV_SECOND_RELEASE_URL,
+    EXAMPLE_FIRST_RELEASE_URL,
+)
 
-
-# テスト用URL
-EXAMPLE_FIRST_RELEASE_URL = 'https://example.com/press/press_00001.html'
-ENV_MAY_ARCHIVE_URL = 'https://www.env.go.jp/press/202605.html'
-ENV_APRIL_ARCHIVE_URL = 'https://www.env.go.jp/press/202604.html'
-FIRST_RELEASE_URL = 'https://www.env.go.jp/press/press_00001.html'
-SECOND_RELEASE_URL = 'https://www.env.go.jp/press/press_00002.html'
 
 # argparseのエラーメッセージ
 FROM_FILE_WITH_ARCHIVE_MONTH_LIMIT_ERROR = (
@@ -99,7 +99,7 @@ class ScraperCliTest(unittest.TestCase):
             {
                 'title': '1件目の発表',
                 'published_at': '2026-05-01',
-                'url': FIRST_RELEASE_URL,
+                'url': ENV_FIRST_RELEASE_URL,
                 'source_categories': ['総合政策'],
             },
         )
@@ -108,7 +108,7 @@ class ScraperCliTest(unittest.TestCase):
             {
                 'title': '2件目の発表',
                 'published_at': '2026-05-01',
-                'url': SECOND_RELEASE_URL,
+                'url': ENV_SECOND_RELEASE_URL,
                 'source_categories': [],
             },
         )
