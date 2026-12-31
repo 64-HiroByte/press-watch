@@ -7,7 +7,7 @@ from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
-from urllib.error import URLError
+from urllib.error import HTTPError, URLError
 
 from press_watch_scraper import __main__ as cli, _env_press_http
 from press_watch_scraper import env_press
@@ -34,6 +34,7 @@ from cli_test_support import (
     _url_args,
     _verbose_args,
 )
+from http_test_support import Response
 
 
 CLEANUP_CRAWL_STATE_ARG = '--cleanup-crawl-state'
@@ -338,6 +339,49 @@ class ScraperCrawlStateCliTest(unittest.TestCase):
             [page['status'] for page in completed_manifest['pages']],
             ['parsed', 'parsed', 'parsed'],
         )
+
+    def test_robots_failure_reasons(self) -> None:
+        """robots.txtの失敗時にCLIは許可した理由だけを表示し、巡回記録には共通の理由を残すこと"""
+        redirect = Response(b'')
+        redirect.code, redirect.msg = 302, 'dummy-private'
+        redirect.headers['Location'] = '/dummy-private'
+        short_body = Response(b'dummy-private')
+        short_body.headers['Content-Length'] = '100'
+        failures = (
+            (Response(b'User-agent: *\nDisallow: /'), 'disallowed'),
+            (redirect, 'redirect rejected'),
+            (HTTPError(EXAMPLE_INDEX_URL, 503, 'dummy-private', {}, None), 'HTTP error status=503'),
+            (URLError('dummy-private'), 'fetch failed'),
+            (Response(b'dummy-private'), 'invalid response'),
+            (Response(b'dummy-private', 'text/html'), 'invalid response'),
+            (short_body, 'invalid response'),
+            (Response(b'x' * (512 * 1024 + 1)), 'invalid response'),
+            (RuntimeError('dummy-private'), None),
+            (_env_press_http.RobotsCheckError('dummy-private'), None),
+            (_env_press_http.RobotsCheckError('robots check failed: HTTP error'), None),
+        )
+        for response, detail in failures:
+            with (
+                self.subTest(response=response),
+                tempfile.TemporaryDirectory() as directory,
+                patch.object(
+                    _env_press_http._RateLimitedHTTPSHandler, 'do_open', side_effect=(response,),
+                ) as sent,
+            ):
+                state_dir = Path(directory) / 'state'
+                code, stdout, stderr = _run_cli_raw(
+                    *_url_args(), *_all_archive_months_args(), *_crawl_state_dir_args(state_dir),
+                )
+                self.assertEqual(sent.call_count, 1)
+                self.assertEqual((code, stdout), (1, ''))
+                reason = 'robots check failed'
+                expected = f'{reason}: {detail}' if detail else reason
+                self.assertTrue(stderr.endswith(f'exception=RobotsCheckError reason={expected}\n'))
+                manifest = (state_dir / 'manifest.json').read_text(encoding='utf-8')
+                failure = json.loads(manifest)['pages'][0]['failure']
+                self.assertEqual(failure['exception'], 'RobotsCheckError')
+                self.assertEqual(failure['reason'], reason)
+                self.assertNotIn('dummy-private', manifest + stderr)
 
     def test_progress_failure_distinguishes_manifest_and_cli_reasons(self) -> None:
         """ページ進捗とrobots要求開始の出力失敗で、要求を送らず記録と診断を出し分けること"""

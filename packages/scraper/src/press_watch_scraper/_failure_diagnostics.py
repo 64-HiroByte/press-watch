@@ -6,6 +6,14 @@ from urllib.error import HTTPError, URLError
 from ._crawl_state_manifest import CrawlStateError
 from ._env_press_html import InvalidArchiveMonthUrlError, InvalidPressReleaseUrlError, SnapshotAccessError
 from ._env_press_http import (
+    ROBOTS_BODY_TOO_LARGE,
+    ROBOTS_DISALLOWED,
+    ROBOTS_FETCH_FAILED,
+    ROBOTS_HTTP_ERROR,
+    ROBOTS_INCOMPLETE_BODY,
+    ROBOTS_INVALID_RESPONSE,
+    ROBOTS_REDIRECT_REJECTED,
+    ROBOTS_UNEXPECTED_RESPONSE,
     UNSAFE_REDIRECT_REASON,
     InvalidFetchUrlError,
     SnapshotIncompleteBodyError,
@@ -90,23 +98,24 @@ def describe_failure(exc: Exception) -> tuple[str, str]:
     if getattr(exc, '_presswatch_progress_output_failed', False) is True:
         return label, 'progress output failed'
     if isinstance(exc, RobotsCheckError):
-        for fixed_reason in ('robots check failed: disallowed', 'robots check failed: redirect rejected'):
+        # 例外の本文は表示せず、許可した理由と一致した場合だけ詳細を加える。
+        for fixed_reason in (ROBOTS_DISALLOWED, ROBOTS_REDIRECT_REJECTED):
             if exc.args == (fixed_reason,):
                 return label, fixed_reason
-        if exc.args == ('robots check failed: HTTP error',) and isinstance(cause, HTTPError):
-            return label, _with_http_status('robots check failed: HTTP error', cause)
-        if exc.args == ('robots check failed: fetch failed',):
+        if exc.args == (ROBOTS_HTTP_ERROR,) and isinstance(cause, HTTPError):
+            return label, _with_http_status(ROBOTS_HTTP_ERROR, cause)
+        if exc.args == (ROBOTS_FETCH_FAILED,):
             if getattr(cause, '_presswatch_progress_output_failed', False) is True:
                 return label, 'progress output failed'
             if isinstance(cause, (URLError, OSError)):
-                return label, 'robots check failed: fetch failed'
+                return label, ROBOTS_FETCH_FAILED
         if exc.args in (
-            ('robots check failed: invalid response',),
-            ('robots check failed: unexpected response',),
-            ('robots check failed: incomplete body',),
-            ('robots check failed: body too large',),
+            (ROBOTS_INVALID_RESPONSE,),
+            (ROBOTS_UNEXPECTED_RESPONSE,),
+            (ROBOTS_INCOMPLETE_BODY,),
+            (ROBOTS_BODY_TOO_LARGE,),
         ):
-            return label, 'robots check failed: invalid response'
+            return label, ROBOTS_INVALID_RESPONSE
     if isinstance(exc, HTTPError):
         if isinstance(cause, _InvalidUrlError) and cause.reason in _URL_REASONS:
             return label, f'{UNSAFE_REDIRECT_REASON} validation={cause.reason}'
