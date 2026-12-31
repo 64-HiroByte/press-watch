@@ -461,7 +461,8 @@ apps/api/src/press_watch_api/
 
 - `commands/` には手動取得・定期取得・固定カテゴリ管理のCLIを置く。
   取得条件は `_fetch_arguments.py` で共有し、scraperの起動準備と入出力は `_scraper_cli.py`、子プロセスの制御は `_scraper_process.py` が担う。
-  定期取得ではDB接続設定、ロック保持、プロセス監督を分け、`run_fetch_job.py` が一時CAの後始末後に最終結果を報告する。
+  定期取得では、DB接続の設定、ロックの保持、プロセス管理を別々のモジュールに分ける。
+  `run_fetch_job.py` の `main()` は、接続確認や記事取得で使った一時CA証明書の後始末を終えてから最終結果を報告する。
 - `models/`: SQLAlchemy model を置く
 - `dependencies.py`: HTTPリクエストごとのDB Sessionの生成と終了を扱う
 - `http_errors.py`: DB関連例外のHTTP応答への変換、固定診断の出力、読み取りAPIで共有するOpenAPIエラー応答定義を扱う
