@@ -11,7 +11,11 @@ import time
 import unittest
 from unittest.mock import MagicMock, Mock, patch
 
-from press_watch_api.commands import _scraper_cli, _scraper_process, fetch_and_save_env_press
+from press_watch_api.commands import (
+    _scraper_cli,
+    _scraper_process,
+    fetch_and_save_env_press,
+)
 from press_watch_api.commands._scraper_cli import (
     _parse_scraper_snapshot,
     _scraper_command,
@@ -88,13 +92,20 @@ class FetchAndSaveScraperTest(unittest.TestCase):
             with self.subTest(reason=reason):
                 stdout, stderr = io.StringIO(), io.StringIO()
                 with (
-                    patch.object(fetch_and_save_env_press, "_load_known_release_urls", return_value=()),
+                    patch.object(
+                        fetch_and_save_env_press,
+                        "_load_known_release_urls",
+                        return_value=(),
+                    ),
                     patch.object(fetch_and_save_env_press, "save_press_releases") as save,
                 ):
                     code = main(args, session_factory=Mock(), stdout=stdout, stderr=stderr)
                 self.assertEqual(code, 1)
                 self.assertEqual(stdout.getvalue(), "")
-                self.assertIn("scraper command failed: exit_code=2 stderr=error: ", stderr.getvalue())
+                self.assertIn(
+                    "scraper command failed: exit_code=2 stderr=error: ",
+                    stderr.getvalue(),
+                )
                 self.assertIn(reason, stderr.getvalue())
                 self.assertNotIn("DUMMY_ARG", stderr.getvalue())
                 save.assert_not_called()
@@ -385,7 +396,12 @@ class FetchAndSaveScraperTest(unittest.TestCase):
         stdout, stderr = io.StringIO(), FailingOutput()
         spawn = spawn_fake_process(process, b"progress\n")
         with patch.object(subprocess, "Popen", side_effect=spawn):
-            code = main(["--verbose"], session_factory=session_factory, stdout=stdout, stderr=stderr)
+            code = main(
+                ["--verbose"],
+                session_factory=session_factory,
+                stdout=stdout,
+                stderr=stderr,
+            )
 
         self.assertGreaterEqual(process.terminate_calls, 1)
         self.assertEqual(process.kill_calls, 1)
@@ -518,7 +534,8 @@ class FetchAndSaveScraperTest(unittest.TestCase):
         self.assertFalse(Path(command[command.index("--known-release-urls-file") + 1]).exists())
         self.assertEqual(
             stderr.getvalue(),
-            "error: target=--url exception=RuntimeError reason=scraper command failed: exit_code=7\n",
+            "error: target=--url exception=RuntimeError "
+            "reason=scraper command failed: exit_code=7\n",
         )
         factory.assert_not_called()
 
