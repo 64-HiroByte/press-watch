@@ -18,6 +18,7 @@ from api_test_constants import (
     ENV_PRESS_RELEASE_URL_1 as SOURCE_URL_1,
     ENV_PRESS_RELEASE_URL_2 as SOURCE_URL_2,
     ENV_PRESS_RELEASE_URL_3 as SOURCE_URL_3,
+    SYNTHETIC_RELEASE_URL_PREFIX,
 )
 
 
@@ -288,7 +289,7 @@ class PressReleaseSaveServiceTest(unittest.TestCase):
         releases = [
             _scraped_release(
                 title=f"報道発表{index}",
-                url=f"https://example.test/press/{index}",
+                url=f"{SYNTHETIC_RELEASE_URL_PREFIX}{index}",
             )
             for index in range(1_001)
         ]

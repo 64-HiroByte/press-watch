@@ -18,7 +18,10 @@ from press_watch_api.repositories.press_release import (
     list_press_release_source_urls_published_from,
 )
 from press_watch_api.schemas.press_release_create import PressReleaseCreate
-from api_test_constants import ENV_PRESS_RELEASE_URL_1 as SOURCE_URL_1
+from api_test_constants import (
+    ENV_PRESS_RELEASE_URL_1 as SOURCE_URL_1,
+    SYNTHETIC_RELEASE_URL_2,
+)
 
 
 class PressReleaseRepositoryTest(unittest.TestCase):
@@ -182,7 +185,7 @@ class PressReleaseRepositoryTest(unittest.TestCase):
         )
         second_dto = _press_release_create(
             title="後の報道発表",
-            source_url="https://example.test/press/2",
+            source_url=SYNTHETIC_RELEASE_URL_2,
             published_at=date(2026, 5, 27),
             source_categories=None,
             fetched_at=datetime(2026, 5, 28, 11, 0, tzinfo=UTC),
