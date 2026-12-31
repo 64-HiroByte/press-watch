@@ -187,9 +187,9 @@ class ReclassifyFixedCategoriesCommandTest(unittest.TestCase):
     def test_service_and_commit_failures_rollback_close_without_output(
         self,
     ) -> None:
-        """処理・commitの失敗や中断で、成功出力をせずrollbackとcloseを試行"""
+        """再分類やコミットの失敗・中断時に標準出力を空にし、ロールバックとセッションの終了を試みること"""
 
-        for operation, method, errors_to_raise in (
+        errors_by_operation = (
             (
                 "reclassify",
                 self.reclassify,
@@ -205,7 +205,8 @@ class ReclassifyFixedCategoriesCommandTest(unittest.TestCase):
                 self.session.commit,
                 (_database_error(), KeyboardInterrupt()),
             ),
-        ):
+        )
+        for operation, method, errors_to_raise in errors_by_operation:
             for error in errors_to_raise:
                 with self.subTest(
                     operation=operation, error=type(error).__name__

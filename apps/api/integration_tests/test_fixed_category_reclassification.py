@@ -568,12 +568,12 @@ class FixedCategoryReclassificationIntegrationTest(unittest.TestCase):
         self._assert_failure_preserves(before, result)
 
     def test_later_failure_or_interruption_restores_all_results(self) -> None:
-        """後半の取得・削除・判定の失敗や中断でも、先行バッチの置換を全体取消"""
+        """後続の処理が失敗または中断したとき、先行バッチを含む全変更が取り消されること"""
 
         ids = self._seed()
         self._create_releases(("大気",) * 1001, old_category_id=ids["noise"])
         before = self._snapshot()
-        for operation, target, name, failure_at in (
+        failure_cases = (
             (
                 "read",
                 service.release_repository,
@@ -588,12 +588,26 @@ class FixedCategoryReclassificationIntegrationTest(unittest.TestCase):
             ),
             ("classify", classification, "classify_title", 1001),
             ("interrupt", classification, "classify_title", 1001),
-        ):
+        )
+        for operation, target, name, failure_at in failure_cases:
             with self.subTest(operation=operation):
                 original = getattr(target, name)
                 calls = 0
 
                 def fail_later(*args, **kwargs):
+                    """指定した回数に達したときに再分類の中断や失敗を再現
+
+                    Args:
+                        *args: 元の関数に渡す位置引数
+                        **kwargs: 元の関数に渡すキーワード引数
+
+                    Returns:
+                        例外を発生させない場合は元の関数の戻り値
+
+                    Raises:
+                        KeyboardInterrupt: 中断するケースで指定の回数に達した場合
+                        RuntimeError: 失敗するケースで指定の回数に達した場合
+                    """
                     nonlocal calls
                     calls += 1
                     if calls == failure_at:
