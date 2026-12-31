@@ -16,6 +16,7 @@ from sqlalchemy.exc import (
 from sqlalchemy.orm import Session
 from starlette.types import Message, Receive, Scope, Send
 
+from api_test_constants import SYNTHETIC_RELEASE_URL_1
 from press_watch_api.main import app
 from press_watch_api.models.press_release import PressRelease
 from request_rate_limit_test_support import RATE_LIMIT_DEPENDENCY_OVERRIDE
@@ -82,7 +83,7 @@ class DatabaseErrorHttpTest(unittest.TestCase):
         self.count.return_value = 1
         self.list_releases.side_effect = error if stage == "list" else None
         self.list_releases.return_value = (PressRelease(
-            id=1, title="合成記事", source_url="https://example.test/press/1",
+            id=1, title="合成記事", source_url=SYNTHETIC_RELEASE_URL_1,
             published_at=date(2026, 8, 31), source_categories=None,
         ),)
         self.memberships.side_effect = error if stage == "memberships" else None

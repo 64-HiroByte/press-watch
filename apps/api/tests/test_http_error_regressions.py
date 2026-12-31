@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 from api_test_constants import (
     EXPECTED_MAX_FIXED_CATEGORY_COUNT,
     EXPECTED_MAX_FIXED_CATEGORY_LENGTH,
+    SYNTHETIC_RELEASE_URL_1,
 )
 from press_watch_api.main import app
 from press_watch_api.models.fixed_category import FixedCategory
@@ -140,11 +141,11 @@ class HttpErrorRegressionTest(unittest.TestCase):
         runtime_error = RuntimeError(INTERNAL_MARKER)
         invalid_release = PressRelease(
             id=1, title=[INTERNAL_MARKER],
-            source_url="https://example.test/press/1",
+            source_url=SYNTHETIC_RELEASE_URL_1,
             published_at=date(2026, 8, 31), source_categories=None,
         )
         valid_release = PressRelease(
-            id=1, title="合成記事", source_url="https://example.test/press/1",
+            id=1, title="合成記事", source_url=SYNTHETIC_RELEASE_URL_1,
             published_at=date(2026, 8, 31), source_categories=None,
         )
         invalid_category = FixedCategory(
