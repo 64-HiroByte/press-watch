@@ -38,6 +38,15 @@ REQUEST_INTERVAL_SECONDS = 3.0
 UNSAFE_REDIRECT_REASON = 'redirect target rejected'
 MAX_ROBOTS_BODY_BYTES = 512 * 1024
 
+ROBOTS_DISALLOWED = 'robots check failed: disallowed'
+ROBOTS_REDIRECT_REJECTED = 'robots check failed: redirect rejected'
+ROBOTS_HTTP_ERROR = 'robots check failed: HTTP error'
+ROBOTS_FETCH_FAILED = 'robots check failed: fetch failed'
+ROBOTS_INVALID_RESPONSE = 'robots check failed: invalid response'
+ROBOTS_UNEXPECTED_RESPONSE = 'robots check failed: unexpected response'
+ROBOTS_INCOMPLETE_BODY = 'robots check failed: incomplete body'
+ROBOTS_BODY_TOO_LARGE = 'robots check failed: body too large'
+
 
 class _RequestRateLimiter:
     """HTTP要求の開始間隔と実行内のrobots解析結果を共有する内部制御"""
@@ -507,7 +516,7 @@ class _RejectSnapshotRedirectHandler(HTTPRedirectHandler):
 
 
 class _RejectRobotsRedirectHandler(HTTPRedirectHandler):
-    """robots取得時のredirectを送信前に拒否するhandler"""
+    """robots.txtの取得時に転送先へ要求を送る前にリダイレクトを拒否"""
 
     def redirect_request(
         self,
@@ -518,7 +527,7 @@ class _RejectRobotsRedirectHandler(HTTPRedirectHandler):
         headers: Any,
         newurl: str,
     ) -> NoReturn:
-        """転送元応答を閉じて確認不能を通知
+        """転送元の応答を閉じ、例外で転送の拒否を通知
 
         Args:
             req: 転送元の要求
@@ -529,11 +538,11 @@ class _RejectRobotsRedirectHandler(HTTPRedirectHandler):
             newurl: 転送先
 
         Raises:
-            RobotsCheckError: robotsのredirectを受け取った場合
+            RobotsCheckError: robots.txtの転送を指示する応答を受け取った場合
         """
         if fp is not None:
             fp.close()
-        raise RobotsCheckError('robots check failed: redirect rejected')
+        raise RobotsCheckError(ROBOTS_REDIRECT_REJECTED)
 
 
 def _check_robots(
@@ -586,7 +595,7 @@ def _check_robots(
                     or media_type != 'text/plain'
                     or (strict and 'Content-Range' in response.headers)
                 ):
-                    raise RobotsCheckError('robots check failed: unexpected response')
+                    raise RobotsCheckError(ROBOTS_UNEXPECTED_RESPONSE)
                 content_length = (
                     _snapshot_content_length(response.headers) if strict
                     else response.headers.get('Content-Length')
@@ -594,38 +603,38 @@ def _check_robots(
                 try:
                     body = response.read(MAX_ROBOTS_BODY_BYTES + 1)
                 except http.client.IncompleteRead as exc:
-                    raise RobotsCheckError('robots check failed: incomplete body') from exc
+                    raise RobotsCheckError(ROBOTS_INCOMPLETE_BODY) from exc
                 if len(body) > MAX_ROBOTS_BODY_BYTES:
-                    raise RobotsCheckError('robots check failed: body too large')
+                    raise RobotsCheckError(ROBOTS_BODY_TOO_LARGE)
                 # 終端前の切断も空本文になり得るため、全月保存では明示された0バイトだけを許す。
                 if strict and not body and content_length is None:
-                    raise RobotsCheckError('robots check failed: incomplete body')
+                    raise RobotsCheckError(ROBOTS_INCOMPLETE_BODY)
                 if content_length is not None:
                     try:
                         expected_length = int(content_length)
                     except ValueError as exc:
-                        raise RobotsCheckError('robots check failed: invalid response') from exc
+                        raise RobotsCheckError(ROBOTS_INVALID_RESPONSE) from exc
                     if expected_length != len(body):
-                        raise RobotsCheckError('robots check failed: incomplete body')
+                        raise RobotsCheckError(ROBOTS_INCOMPLETE_BODY)
                 try:
                     parser = parse_robots(body, reject_intervals=strict)
                 except RobotsCheckError as exc:
-                    raise RobotsCheckError('robots check failed: invalid response') from exc
+                    raise RobotsCheckError(ROBOTS_INVALID_RESPONSE) from exc
         except RobotsCheckError:
             raise
         except SnapshotResponseError as exc:
-            raise RobotsCheckError('robots check failed: invalid response') from exc
+            raise RobotsCheckError(ROBOTS_INVALID_RESPONSE) from exc
         except HTTPError as exc:
             exc.close()
-            raise RobotsCheckError('robots check failed: HTTP error') from exc
+            raise RobotsCheckError(ROBOTS_HTTP_ERROR) from exc
         except Exception as exc:
-            raise RobotsCheckError('robots check failed: fetch failed') from exc
+            raise RobotsCheckError(ROBOTS_FETCH_FAILED) from exc
         rate_limiter._robots_cache[cache_key] = parser
     if not rate_limiter._robots_cache[cache_key].can_fetch(
         USER_AGENT,
         target_url,
     ):
-        raise RobotsCheckError('robots check failed: disallowed')
+        raise RobotsCheckError(ROBOTS_DISALLOWED)
 
 
 def _open_same_origin_url(
