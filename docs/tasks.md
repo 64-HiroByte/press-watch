@@ -578,7 +578,8 @@ READMEと構成図に分割後の構成を反映できるよう、Phase 9の仕�
 
 ## Phase 11: Pythonコードの品質向上
 
-[品質向上計画](python-quality.md) に沿って、Phase 10で分割した実装とテストの読みやすさを改善する。
+[品質向上計画](python-quality.md) に沿って、Phase 10で分割した実装とテスト、関連する技術文書の読みやすさを改善する。
+グループ3〜5で新しく書くコメントとDocstringには、[日本語で処理を説明するときの基準](python-quality.md#日本語で処理を説明するときの基準) を適用する。
 [グループごとの一括承認](python-quality.md#一括承認での進め方) で作業を進め、各項目はリンク先の完了条件を確認してからチェックする。
 
 ### 計画準備
@@ -594,7 +595,9 @@ READMEと構成図に分割後の構成を反映できるよう、Phase 9の仕�
 - [ ] 4b [HTTPステータスとDBのタイムアウトの用途・単位を明確にする](python-quality.md#4b-httpステータスとdbのタイムアウト)（#143）
 - [ ] 5a [scraperテストの一覧・月別・記事URLを整理する](python-quality.md#5a-scraperのテスト用url)（#110）
 - [ ] 5b [APIテストの合成記事URLを整理する](python-quality.md#5b-apiのテスト用url)（#111）
-- [ ] 6 [行長・import・命名を再点検して、残った改善箇所を整える](python-quality.md#6-コードスタイルの仕上げ)（#143）
+- [ ] 6a [行長・import・命名を再点検して、残った改善箇所を整える](python-quality.md#6a-コードスタイルの仕上げ)（#143）
+- [ ] 6b [コメントとDocstringを実装・テストと照合し、自然な日本語に整える](python-quality.md#6b-コメントとdocstringの日本語改善)
+- [ ] 6c [関連する技術文書の日本語を整え、用語と参照先を確認する](python-quality.md#6c-技術文書の日本語改善)
 
 ### 横断確認と統合
 
