@@ -116,7 +116,7 @@ class JobFetchArgumentsTest(unittest.TestCase):
     """定期取得から記事取得・保存コマンドへ渡す引数を検証"""
 
     def test_normal_job_forwards_fetch_arguments_in_order(self) -> None:
-        """通常起動の取得条件を順序どおり渡し、取得モードで一度だけ監督すること"""
+        """引数の順序を保ち、取得モードでsupervise_processesを一度だけ呼ぶこと"""
         arguments = [
             '--url', 'https://www.env.go.jp/press/index.html',
             '--archive-month-limit', '6', '--known-release-months', '3', '--verbose',
@@ -194,7 +194,7 @@ class JobFailureReportingTest(unittest.TestCase):
     """接続準備と取得の監視で異なる失敗理由を返すこと"""
 
     def test_invalid_configuration_stops_before_supervisor(self) -> None:
-        """設定不足やTLS指定の不備ではCA配置と監督を始めず、固定の診断だけを出すこと"""
+        """設定不足やTLS指定の不備があれば、CA証明書の配置やプロセス管理に進まず固定の診断だけを出すこと"""
         for settings in ({}, {
             'DATABASE_URL': 'postgresql://writer:example@db.invalid/postgres?sslmode=require',
             'PRESSWATCH_DB_CA_CERT': 'synthetic-ca',
@@ -243,7 +243,7 @@ class JobFailureReportingTest(unittest.TestCase):
         self.assertFalse(Path(supervise.call_args.args[1]['PGSSLROOTCERT']).exists())
 
     def test_final_report_follows_certificate_cleanup(self) -> None:
-        """CAの後始末後に、監督の結果または後始末の失敗を一度だけ報告すること"""
+        """一時CA証明書を片付けてから、実行結果または後始末の失敗を一度だけ報告すること"""
         certificate_environment = job.certificate_environment
         supervisor_results = (
             ('completed', 0),
@@ -292,7 +292,7 @@ class JobFailureReportingTest(unittest.TestCase):
                 self.assertEqual(reports_during_cleanup, [b''])
 
     def test_monitor_shows_its_warning_and_only_fixed_child_diagnostics(self) -> None:
-        """定期取得管理コマンドの警告と記事取得・保存コマンドのエラーが届き、記事取得・保存コマンドがstderrに直接書いた内容は混ざらないこと"""
+        """親の警告と取得コマンドの診断が届き、子が標準エラー出力に直接書いた内容は混ざらないこと"""
         result = subprocess.run(
             [*JOB_COMMAND, 'job-with-warning'],
             env=JOB_ENV, text=True, capture_output=True, timeout=10,
@@ -428,7 +428,7 @@ class DiagnosticIdentityTest(unittest.TestCase):
         Args:
             actual: 診断で返すロール名とDB名、通常取得ではNone
             locked: ロック取得SQLの結果
-            messages: 監督側からの受信結果または例外を発生順に指定
+            messages: 親プロセスから受け取るデータや受信時の例外を発生順に指定
             heartbeat: 死活確認の取得行または例外
             send_error: 指定時はすべての通知で発生させる例外
 

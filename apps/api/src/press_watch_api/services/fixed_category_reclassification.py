@@ -34,14 +34,15 @@ def reclassify_press_releases(
 ) -> PressReleaseReclassificationResult:
     """保存済み全件の分類結果を現在のルールへ置換
 
-    他の書込み処理と同時実行せず、呼出元で全件を一括commitする。
-    例外時は呼出元で、先行バッチも含めて必ずrollbackする。
+    他の書き込み処理と同時に実行せず、呼び出し元で全件をまとめてコミットする。
+    例外が発生した場合、呼び出し元は先に処理した分も含めて必ずロールバックする。
 
     Args:
         session: この処理のトランザクションを管理するSession
 
     Returns:
-        全件処理後の件数。呼出元のcommit前であり、変更件数ではない
+        コミット前の処理件数、分類に一致した記事数、記事とカテゴリの組数をまとめた結果。
+        以前の分類から変わった件数とは区別する
 
     Raises:
         classification.FixedCategoryClassificationError:

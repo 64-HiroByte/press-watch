@@ -121,7 +121,7 @@ class CliDiagnosticBoundaryTest(unittest.TestCase):
                 self.assertEqual((result.returncode, result.stderr), (1, b''))
 
     def test_supervisor_argument_diagnostic_does_not_wait_for_full_blocking_stderr(self) -> None:
-        """定期取得管理コマンドは自身の引数と記事取得・保存コマンドに渡す引数のどちらに誤りがあっても、stderrの空きを待たず終了すること"""
+        """管理用と取得用のどちらの引数が不正でも、定期取得管理コマンドは標準エラー出力の空きを待たずに終了すること"""
         command = [sys.executable, '-B', '-m', 'press_watch_api.commands.run_fetch_job']
         for option in ('--expected-db-name', '--dummy-private-input'):
             with self.subTest(option=option), full_pipe() as stderr:

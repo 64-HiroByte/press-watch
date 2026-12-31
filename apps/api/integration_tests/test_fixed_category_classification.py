@@ -35,7 +35,7 @@ _FETCHED_AT = datetime(2026, 9, 25, 1, 0, tzinfo=UTC)
 
 
 class FixedCategoryClassificationIntegrationTest(unittest.TestCase):
-    """CLIのcommit・rollbackを専用DBへ反映し、別接続から保存結果を確認"""
+    """専用DBでCLIがコミットまたはロールバックした結果を別の接続から確認"""
 
     @classmethod
     def setUpClass(cls) -> None:
@@ -332,7 +332,7 @@ class FixedCategoryClassificationIntegrationTest(unittest.TestCase):
         self.assertEqual(self._snapshot(), before)
 
     def test_second_original_insert_failure_rolls_back_prior_classifications(self) -> None:
-        """後続の原本登録失敗時に先行登録をrollbackし、元の例外の詳細を診断に含めないこと"""
+        """後続の原本登録に失敗した場合、先に登録した原本と分類を取り消し、診断に元の例外の詳細を含めないこと"""
         self._seed()
         before = self._snapshot()
         insert_count = 0
@@ -366,7 +366,7 @@ class FixedCategoryClassificationIntegrationTest(unittest.TestCase):
     def test_classifier_failure_in_later_batch_rolls_back_prior_originals_and_results(
         self,
     ) -> None:
-        """後続バッチの分類失敗時に先行登録をrollbackし、元の例外の詳細を診断に含めないこと"""
+        """後続のバッチで分類に失敗した場合、先に登録した分を取り消し、診断に元の例外の詳細を含めないこと"""
         self._seed()
         before = self._snapshot()
         original_classifier = classification.classify_title
