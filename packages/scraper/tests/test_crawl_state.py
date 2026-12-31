@@ -759,6 +759,50 @@ class CrawlStateTest(unittest.TestCase):
                             all_archive_months=True,
                         )
 
+    def test_resume_checks_page_status_with_save_metadata(self) -> None:
+        """保存情報が残るページの状態に応じて再開を拒否する理由を確認"""
+
+        cases = (
+            ([], 'page status is invalid'),
+            ('unknown', 'page status is invalid'),
+            ('pending', 'unsaved crawl state page metadata is invalid'),
+            ('save_failed', 'requires --refetch-invalid-pages'),
+        )
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir) / 'state'
+            _complete_index_only_state(root)
+            manifest_path = root / 'manifest.json'
+            original = manifest_path.read_text(encoding='utf-8')
+            for status, expected_reason in cases:
+                with self.subTest(status=status):
+                    manifest = json.loads(original)
+                    manifest['status'] = 'in_progress'
+                    manifest['completed_at'] = None
+                    manifest['stop_reason'] = None
+                    page = manifest['pages'][0]
+                    page['status'] = status
+                    if status == 'save_failed':
+                        manifest['status'] = 'failed'
+                        page['failure'] = {
+                            'stage': 'save',
+                            'exception': 'OSError',
+                            'reason': 'save failed',
+                            'occurred_at': page['updated_at'],
+                        }
+                    manifest_path.write_text(
+                        json.dumps(manifest), encoding='utf-8'
+                    )
+
+                    with self.assertRaisesRegex(
+                        CrawlStateError, expected_reason
+                    ):
+                        CrawlState.resume(
+                            root,
+                            start_url=INDEX_URL,
+                            archive_month_limit=0,
+                            all_archive_months=True,
+                        )
+
     def test_resume_rejects_date_without_utc_time(self) -> None:
         """時刻とUTC情報を持たない日付だけのmanifest日時を拒否すること"""
 
