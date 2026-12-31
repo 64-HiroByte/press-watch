@@ -37,7 +37,6 @@ from cli_test_support import (
 )
 
 
-
 def _rate_limited_html_fetcher(
     html_by_url: dict[str, str],
 ) -> Callable[..., str]:
@@ -208,7 +207,10 @@ class ScraperOutputCliTest(unittest.TestCase):
             )
         for error, expected in (
             (HTTPError(EXAMPLE_INDEX_URL, 503, FETCH_ERROR_REASON, {}, None), 'status=503'),
-            (HTTPError(EXAMPLE_INDEX_URL, 99, FETCH_ERROR_REASON, {}, None), 'HTTP request failed'),
+            (
+                HTTPError(EXAMPLE_INDEX_URL, 99, FETCH_ERROR_REASON, {}, None),
+                'HTTP request failed',
+            ),
             (HTTPError(EXAMPLE_INDEX_URL, 302, redirect.exception.msg, {}, None), 'status=302'),
             (redirect.exception, 'redirect target rejected validation=cross_origin'),
         ):
@@ -278,7 +280,10 @@ class ScraperOutputCliTest(unittest.TestCase):
         self.assertEqual((code, stdout), (1, ''))
         self.assertEqual(len(stderr.splitlines()), 1)
         self.assertIn('exception=InvalidArchiveMonthUrlError', stderr)
-        self.assertIn('reason=invalid archive month URL validation=credentials_not_allowed', stderr)
+        self.assertIn(
+            'reason=invalid archive month URL validation=credentials_not_allowed',
+            stderr
+        )
         for private in (EXAMPLE_INDEX_URL, href, 'dummy-private', '1件目の発表'):
             self.assertNotIn(private, stderr)
 
@@ -454,7 +459,11 @@ class ScraperOutputCliTest(unittest.TestCase):
         with (
             patch.object(cli.sys, 'stdout', stdout),
             redirect_stderr(stderr),
-            patch.object(_env_press_http, FETCH_PRESS_PAGE_HTML_ATTR, return_value=_press_index_html()),
+            patch.object(
+                _env_press_http,
+                FETCH_PRESS_PAGE_HTML_ATTR,
+                return_value=_press_index_html(),
+            ),
             patch.object(cli.sys, 'argv', _cli_argv(*_url_args())),
         ):
             code = cli.main()
@@ -546,7 +555,6 @@ class CliProcessOutputTest(unittest.TestCase):
         self.assertIn('error: invalid arguments. See --help.', stderr.getvalue())
         self.assertNotIn('dummy-private-input', stderr.getvalue())
 
-
     @unittest.skipUnless(sys.platform == 'linux', '/dev/stderrへの出力はLinuxで検証')
     def test_stdout_suppressed_result_can_use_dev_stderr(self) -> None:
         """標準出力を無効にしても、--output /dev/stderrで結果のJSONを出力できること"""
@@ -570,8 +578,11 @@ class CliProcessOutputTest(unittest.TestCase):
         package = Path(cli.__file__).resolve().parents[2]
         fixtures = package / 'tests/fixtures'
         result = subprocess.run(
-            [sys.executable, '-B', str(Path(__file__).with_name('scraper_cli_subprocess_support.py')),
-             '--from-file', str(fixtures / 'env_press_index_sample.html')],
+            [
+                sys.executable, '-B',
+                str(Path(__file__).with_name('scraper_cli_subprocess_support.py')),
+                '--from-file', str(fixtures / 'env_press_index_sample.html'),
+            ],
             env={'PYTHONPATH': str(package / 'src')},
             capture_output=True, timeout=10,
         )
