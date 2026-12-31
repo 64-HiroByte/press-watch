@@ -305,8 +305,9 @@ def _validate_page(
         'parse_failed',
         'invalid',
     }
-    if not isinstance(value['status'], str) or value['status'] not in (
-        allowed_statuses
+    if (
+        not isinstance(value['status'], str)
+        or value['status'] not in allowed_statuses
     ):
         raise CrawlStateError('crawl state page status is invalid')
     if not _is_timestamp(value['updated_at']):
@@ -339,7 +340,7 @@ def _validate_page(
                 'invalid crawl state page requires failure details'
             )
     elif value['size_bytes'] is not None or value['sha256'] is not None:
-        if value['status'] not in {'save_failed'}:
+        if value['status'] != 'save_failed':
             raise CrawlStateError(
                 'unsaved crawl state page metadata is invalid'
             )

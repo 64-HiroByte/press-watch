@@ -568,13 +568,14 @@ class SupervisorContractTest(unittest.TestCase):
 
     def test_report_follows_lock_cleanup(self) -> None:
         """解放要求の送信失敗時も終了を待ち、取得失敗を優先して結果を一度だけ報告すること"""
-        for status, release, send_error, expected, reason in (
+        exit_cases = (
             (0, 0, None, 0, 'completed'),
             (1, 0, None, 1, 'acquisition_failed_save_state_unknown'),
             (0, 1, None, 1, 'lock_cleanup_failed_save_state_unknown'),
             (0, 0, OSError, 0, 'completed'),
             (1, 1, None, 1, 'acquisition_failed_save_state_unknown'),
-        ):
+        )
+        for status, release, send_error, expected, reason in exit_cases:
             parent, child = MagicMock(), MagicMock()
             parent.recv.return_value = b'locked'
             parent.send.side_effect = send_error

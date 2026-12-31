@@ -216,7 +216,7 @@ class PressReleaseRepositoryTest(unittest.TestCase):
             "ON CONFLICT (source_url) DO NOTHING",
             compiled_sql,
         )
-        for column_name in (
+        returning_columns = (
             "id",
             "title",
             "source_url",
@@ -225,25 +225,27 @@ class PressReleaseRepositoryTest(unittest.TestCase):
             "fetched_at",
             "created_at",
             "updated_at",
-        ):
+        )
+        for column_name in returning_columns:
             self.assertIn(
                 f"press_releases.{column_name}",
                 compiled_sql.partition("RETURNING")[2],
             )
         # 自動生成されるパラメーター名を固定せず、明示5列の順で比較する。
         bound_values = [compiled.params[name] for name in compiled.positiontup]
+        insert_columns = (
+            "title",
+            "source_url",
+            "published_at",
+            "source_categories",
+            "fetched_at",
+        )
         self.assertEqual(
             bound_values,
             [
                 getattr(dto, column_name)
                 for dto in (first_dto, second_dto)
-                for column_name in (
-                    "title",
-                    "source_url",
-                    "published_at",
-                    "source_categories",
-                    "fetched_at",
-                )
+                for column_name in insert_columns
             ],
         )
         copied_categories = bound_values[3]

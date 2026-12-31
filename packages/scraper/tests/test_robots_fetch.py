@@ -349,7 +349,7 @@ class RobotsFetchTest(unittest.TestCase):
         redirect = Response(b'')
         redirect.code, redirect.msg = 302, 'dummy-private'
         redirect.headers['Location'] = '/dummy-private'
-        for response, reason in (
+        robots_failures = (
             (Response(b'User-agent: *\nDisallow: /'), 'disallowed'),
             (URLError('dummy-private'), 'fetch failed'),
             (HTTPError('https://example.com/robots.txt', 503, 'dummy-private', {}, None),
@@ -359,7 +359,8 @@ class RobotsFetchTest(unittest.TestCase):
             (interrupted_body, 'invalid response'),
             (Response(b'dummy-private'), 'invalid response'),
             (redirect, 'redirect rejected'),
-        ):
+        )
+        for response, reason in robots_failures:
             with self.subTest(reason=reason), patch.object(
                 env._RateLimitedHTTPSHandler, 'do_open', side_effect=(response,),
             ) as opened:

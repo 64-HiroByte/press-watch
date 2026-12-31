@@ -106,7 +106,7 @@ class RealSnapshotValidationTest(unittest.TestCase):
         """トップレベルとitemの必須キー不足を拒否すること"""
 
         payloads = []
-        for key in (
+        required_top_level_keys = (
             "archive_month_link_count",
             "archive_month_links",
             "count",
@@ -114,7 +114,8 @@ class RealSnapshotValidationTest(unittest.TestCase):
             "items",
             "source_url",
             "stop_reason",
-        ):
+        )
+        for key in required_top_level_keys:
             payload = _fixture_payload()
             del payload[key]
             payloads.append(payload)
