@@ -593,7 +593,7 @@ READMEと構成図に分割後の構成を反映できるよう、Phase 9の仕�
 - [x] 3 [ループ・内包表記・`in` 判定の列挙とテストケースの定義を整理する](python-quality.md#3-イテレーションとデータ定義)
 - [x] 4a [診断に表示できる情報を維持し、失敗理由の重複を整理する](python-quality.md#4a-診断理由)（#189）
 - [x] 4b [HTTPステータスとDBのタイムアウトの用途・単位を明確にする](python-quality.md#4b-httpステータスとdbのタイムアウト)（#143）
-- [ ] 5a [scraperテストの一覧・月別・記事URLを整理する](python-quality.md#5a-scraperのテスト用url)（#110）
+- [x] 5a [scraperテストの一覧・月別・記事URLを整理する](python-quality.md#5a-scraperのテスト用url)（#110）
 - [ ] 5b [APIテストの合成記事URLを整理する](python-quality.md#5b-apiのテスト用url)（#111）
 - [ ] 6a [行長・import・命名を再点検して、残った改善箇所を整える](python-quality.md#6a-コードスタイルの仕上げ)（#143）
 - [ ] 6b [コメントとDocstringを実装・テストと照合し、自然な日本語に整える](python-quality.md#6b-コメントとdocstringの日本語改善)
