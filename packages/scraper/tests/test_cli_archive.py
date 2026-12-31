@@ -1,4 +1,4 @@
-"""scraper CLIの月別巡回範囲、停止条件、rate limiterの共有を検証"""
+"""scraper CLIの月別巡回範囲、停止条件、要求間隔の管理方法を検証"""
 
 from pathlib import Path
 import tempfile
@@ -84,7 +84,7 @@ class ScraperArchiveCliTest(unittest.TestCase):
         )
 
     def test_main_shares_rate_limiter_across_archive_crawl(self) -> None:
-        """起点・月別ページの取得処理へ同じrate limiterを渡すこと"""
+        """起点と月別ページの取得処理に、要求間隔を管理する同じオブジェクトを渡すこと"""
 
         html_by_url = _archive_html_by_url()
         rate_limiters: list[object | None] = []

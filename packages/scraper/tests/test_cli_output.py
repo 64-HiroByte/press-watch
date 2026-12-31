@@ -42,7 +42,7 @@ def _rate_limited_html_fetcher(
 ) -> Callable[..., str]:
     """要求間隔の待機を再現し、用意したHTMLを返す取得関数を生成
 
-    HTTP要求は行わず、CLIから渡されたrate limiterの待機だけを実行
+    HTTP要求を送らずに、CLIから渡されたオブジェクトの待機処理だけを実行
 
     Args:
         html_by_url: 取得URLごとに返すHTMLの辞書

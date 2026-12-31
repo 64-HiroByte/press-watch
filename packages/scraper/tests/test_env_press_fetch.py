@@ -29,7 +29,7 @@ FETCH_ERROR_REASON = 'network unavailable'
 
 
 class _FakeClock:
-    """rate limiterテスト用の単調増加時計"""
+    """要求の間隔を検証するための単調増加時計"""
 
     def __init__(self, initial: float = 0.0) -> None:
         self.current = initial
@@ -47,7 +47,7 @@ class _FakeClock:
 
 
 class RequestRateLimiterTest(unittest.TestCase):
-    """HTTP要求開始間隔を制御するrate limiterのテスト"""
+    """HTTP要求の開始間隔を制御する処理のテスト"""
 
     def test_waits_only_remaining_time_between_request_starts(self) -> None:
         """前回開始から既に経過した時間を待機時間から差し引くこと"""
@@ -150,7 +150,7 @@ class RequestRateLimiterTest(unittest.TestCase):
 
 
 class RateLimitedTransportTest(unittest.TestCase):
-    """HTTP transportで共有rate limiterを使うテスト"""
+    """複数のHTTP要求に共通の待機処理を適用するテスト"""
 
     def test_failed_request_start_delays_next_attempt(self) -> None:
         """HTTP失敗後の再試行も前回開始から間隔を空けること"""
@@ -178,7 +178,7 @@ class RateLimitedTransportTest(unittest.TestCase):
         self.assertEqual(fake_clock.slept_seconds, [2.0])
 
     def test_same_origin_redirect_uses_limiter_for_both_requests(self) -> None:
-        """初回要求と同一オリジンredirect先の両方を制御すること"""
+        """初回と同一オリジンへの転送時にそれぞれ待機処理を呼ぶこと"""
 
         redirect_headers = Message()
         redirect_headers['Location'] = EXAMPLE_REDIRECT_URL
@@ -212,7 +212,7 @@ class RateLimitedTransportTest(unittest.TestCase):
         )
 
     def test_open_uses_same_limiter_for_http_and_https_handlers(self) -> None:
-        """製品のopen経路でHTTPとHTTPSの両handlerを組み込むこと"""
+        """HTTPとHTTPSの両ハンドラーに同じ待機処理用のオブジェクトを渡すこと"""
 
         rate_limiter = Mock(spec=_RequestRateLimiter)
         opener = Mock()
