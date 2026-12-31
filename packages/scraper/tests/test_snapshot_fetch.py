@@ -150,7 +150,7 @@ class SnapshotTest(unittest.TestCase):
         redirect.code = 308
         redirect.headers['Location'] = 'https://[dummy-private'
         notice = '<main>現在アクセスが集中しています。dummy-private</main>'
-        for response, reason in (
+        rejected_responses = (
             (partial_page, 'partial snapshot response'),
             (ranged, 'partial snapshot response'),
             (short, 'incomplete snapshot body'),
@@ -159,8 +159,12 @@ class SnapshotTest(unittest.TestCase):
             (Response(page, 'application/pdf'), 'unexpected snapshot response'),
             (Response(notice.encode(), 'text/html'), 'snapshot access restricted'),
             (redirect, 'snapshot redirect rejected'),
-            (Response(page, 'text/html; charset=dummy-private'), 'text decoding or encoding failed'),
-        ):
+            (
+                Response(page, 'text/html; charset=dummy-private'),
+                'text decoding or encoding failed',
+            ),
+        )
+        for response, reason in rejected_responses:
             with self.subTest(reason=reason), tempfile.TemporaryDirectory() as tmp:
                 self.state = Path(tmp) / 'state'
                 stderr = self._crawl(
