@@ -524,7 +524,7 @@ class PostgreSQLFoundationIntegrationTest(unittest.TestCase):
         )
 
     def test_save_service_handles_database_and_input_duplicates(self) -> None:
-        """DB既存と入力内重複をskipし保存結果を入力順で返すこと"""
+        """DBにあるURLと入力内で重複したURLを除き、保存した記事を入力順で返すこと"""
 
         existing_url = "https://example.test/press/existing"
         first_new_url = "https://example.test/press/new-first"
@@ -674,7 +674,7 @@ class PostgreSQLFoundationIntegrationTest(unittest.TestCase):
     def test_caller_rollback_removes_first_batch_after_second_insert_fails(
         self,
     ) -> None:
-        """2回目のINSERT失敗後にcaller rollbackで全件を取り消せること"""
+        """2回目のINSERTに失敗しても、呼び出し元がロールバックすれば全件を取り消せること"""
 
         releases = tuple(_scraper_release(index) for index in range(1_001))
         insert_count = 0
@@ -705,7 +705,7 @@ class PostgreSQLFoundationIntegrationTest(unittest.TestCase):
                 fail_before_second_insert,
             )
             try:
-                # 外側のtransactionに参加させず、誤った中間commitもDBへ反映させる。
+                # 途中で誤ってコミットするとDBに残るよう、外側のトランザクションから切り離す。
                 with Session(self.engine) as save_session:
                     with self.assertRaisesRegex(
                         RuntimeError,
@@ -716,7 +716,7 @@ class PostgreSQLFoundationIntegrationTest(unittest.TestCase):
                         except RuntimeError:
                             save_session.rollback()
                             raise
-                    # 自動closeの取消に頼らず、明示rollbackの直後に確認する。
+                    # セッションを閉じる前に、明示的なロールバックの結果を確認する。
                     self.assertFalse(save_session.in_transaction())
                     self.assertEqual(
                         save_session.scalar(
@@ -738,7 +738,7 @@ class PostgreSQLFoundationIntegrationTest(unittest.TestCase):
                 )
             self.assertEqual(row_count, 0)
         finally:
-            # 回帰で中間commitされた場合も、専用テストDBへ行を残さない。
+            # 途中で誤ってコミットした場合も、テスト用DBに行を残さない。
             with self.engine.begin() as cleanup_connection:
                 cleanup_connection.execute(text("delete from press_releases"))
                 cleanup_connection.execute(delete(FixedCategoryKeyword))

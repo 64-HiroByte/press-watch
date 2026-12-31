@@ -122,7 +122,7 @@ class HttpErrorRegressionTest(unittest.TestCase):
         return payload
 
     def _assert_session_closed(self) -> None:
-        """Mock Sessionへのcloseの1回呼出しとcommit・rollback未呼出しを確認"""
+        """模擬セッションのcloseを一度だけ呼び、commitとrollbackは呼ばないことを確認"""
 
         self.assertTrue(
             self.session.close.call_count == 1
@@ -267,7 +267,7 @@ class HttpErrorRegressionTest(unittest.TestCase):
                     self._assert_session_closed()
 
     def test_publication_validation_survives_close_failure(self) -> None:
-        """実dependencyのclose失敗でも日付形式・実在日・逆順の422を保持"""
+        """セッションを閉じる際に失敗しても、不正な日付や逆順の期間に対する422応答を保つこと"""
 
         cases = (
             ({"published_from": "2026-1-02"}, "published_from"),

@@ -130,14 +130,14 @@ class _RequestRateLimiter:
 
 
 class _RateLimitedHTTPHandler(HTTPHandler):
-    """HTTP送信直前に共有rate limiterを通すhandler"""
+    """HTTP要求を送る前に、他の要求と共通の最小間隔を確保するハンドラー"""
 
     def __init__(
         self,
         rate_limiter: _RequestRateLimiter,
         before_request: Callable[[Request], None] | None = None,
     ) -> None:
-        """送信前確認と要求間隔制御を保持
+        """送信前の確認に使う関数と要求の間隔を管理するオブジェクトを保持
 
         Args:
             rate_limiter: 同じ実行内の要求間隔制御
@@ -164,14 +164,14 @@ class _RateLimitedHTTPHandler(HTTPHandler):
 
 
 class _RateLimitedHTTPSHandler(HTTPSHandler):
-    """HTTPS送信直前に共有rate limiterを通すhandler"""
+    """HTTPS要求を送る前に、他の要求と共通の最小間隔を確保するハンドラー"""
 
     def __init__(
         self,
         rate_limiter: _RequestRateLimiter,
         before_request: Callable[[Request], None] | None = None,
     ) -> None:
-        """送信前確認と要求間隔制御を保持
+        """送信前の確認に使う関数と要求の間隔を管理するオブジェクトを保持
 
         Args:
             rate_limiter: 同じ実行内の要求間隔制御
@@ -222,7 +222,7 @@ class SnapshotResponseError(ValueError):
 
 
 class _SameOriginRedirectHandler(HTTPRedirectHandler):
-    """同一オリジンのHTTPリダイレクトだけを許可するhandler"""
+    """同一オリジンへのリダイレクトだけを許可するハンドラー"""
 
     def redirect_request(
         self,
@@ -385,7 +385,7 @@ def fetch_press_page_html(
     rate_limiter = rate_limiter or _RequestRateLimiter()
 
     def check(request: Request) -> None:
-        """初回およびredirect先の許可を送信前に確認
+        """最初の取得先とリダイレクト先のそれぞれに要求を送ってよいかを送信前に確認
 
         Args:
             request: 実際の送信対象
@@ -650,12 +650,13 @@ def _open_same_origin_url(
     Args:
         request: 取得対象のHTTP Request
         timeout: HTTPリクエストのタイムアウト秒数
-        rate_limiter: 初回要求とredirect先で共有する要求間隔制御
+        rate_limiter: 最初の要求と転送先への要求で共有する間隔の管理用オブジェクト
         before_request: 各HTTP送信前の許可確認
-        redirect_handler: robots確認や全月保存で転送を拒否するhandler。Noneなら同一オリジンのみ許可
+        redirect_handler: robots.txtの取得や全月保存で転送を拒否するハンドラー。
+            Noneの場合は同一オリジンへの転送だけを許可
 
     Returns:
-        context managerとして利用できるHTTPレスポンス
+        コンテキストマネージャーとして使えるHTTPレスポンス
     """
 
     opener = build_opener(

@@ -32,7 +32,8 @@ def load_real_snapshot(
 
     Args:
         snapshot_path: 検証する取得済みJSONのパス
-        snapshot_20261222_sha256: 2026年12月22日取得分の保全記録と照合したSHA-256。初回原本はNone
+        snapshot_20261222_sha256: 2026年12月22日取得分の保全記録と照合したSHA-256。
+            初回の原本を使う場合はNone
 
     Returns:
         選択した原本の取得完了日時と保存用データを含む検証結果

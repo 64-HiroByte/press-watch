@@ -263,7 +263,7 @@ def _interrupted_saves(
     container: str,
     certificate: str,
 ) -> None:
-    """実保存CLIのcommit前後を中断し、新実行見送りと再実行を照合
+    """先に起動したジョブをコミットの前後で中断し、競合時の見送りと再実行時の保存結果を確認
 
     Args:
         admin: この一時DBへの管理接続

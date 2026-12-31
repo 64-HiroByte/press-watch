@@ -44,15 +44,15 @@ def _group_alive(process: subprocess.Popen) -> bool:
     """
     process.poll()
     if process.returncode is not None:
-        # 監督側が引き取った子孫のうち、終了済みのものを1件ずつ回収する。
+        # 親プロセスが引き取った子孫のうち、終了したものを1件ずつ回収する。
         while True:
             try:
                 pid, _ = os.waitpid(-process.pid, os.WNOHANG)
             except ChildProcessError:
-                # このグループに監督側が待てる子はもういない。
+                # このグループには、親プロセスが終了を待つ子がもういない。
                 break
             if pid == 0:
-                # 子は残っているが、今すぐ回収できるものはない。
+                # 子プロセスは残っているが、今すぐ回収できるものはない。
                 break
     try:
         os.killpg(process.pid, 0)
@@ -83,13 +83,13 @@ def supervise_processes(
         check_only: ロック取得・解放の確認だけを行うか
 
     Returns:
-        後始末の成否を反映した未報告の終了理由と終了コード
+        後始末の成否を反映した終了理由と終了コードの組。結果の報告は呼び出し元が行う
     """
     started = time.monotonic()
     received_signal = 0
 
     def on_signal(number, _frame) -> None:
-        """追加シグナルでも後片付けの順序を維持するための停止要求記録
+        """停止要求が重なっても後始末の順序を保つため、最初のシグナルだけを記録
 
         Args:
             number: OSから受けたシグナル

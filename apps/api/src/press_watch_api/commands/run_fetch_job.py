@@ -1,4 +1,4 @@
-"""定期取得の実行モードを選び、接続の準備と監督の起動、結果の報告を担当"""
+"""定期取得の実行モードに応じた接続準備、プロセス管理、結果の報告"""
 
 from collections.abc import Mapping, Sequence
 import importlib.util
@@ -98,7 +98,7 @@ def supervise(
     check_only: bool = False,
     expected_identity: tuple[str, str] | None = None,
 ) -> int:
-    """定期取得の監督を開始し、ロック解放処理後の結果を報告
+    """定期取得のプロセス管理を開始し、終了理由と終了コードを報告
 
     Args:
         command: 新しいセッションで実行する記事取得・保存コマンドとその引数
@@ -111,7 +111,8 @@ def supervise(
         expected_identity: 診断時に同じ接続で照合するロール名・DB名
 
     Returns:
-        取得成功0、競合3、期限124、signal130/143、その他の異常1
+        成功時は0、ロック競合時は3、時間切れは124、
+        SIGINTによる中断は130、SIGTERMによる中断は143、その他の異常は1
     """
     reason, code = supervise_processes(
         command,
@@ -127,16 +128,21 @@ def supervise(
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    """指定された引数に応じて、準備、DB接続の確認、記事の取得のいずれかを実行
+    """引数に応じて、準備、DB接続の確認、記事の取得、ロックの保持のいずれかを実行
 
-    接続確認・記事取得では、一時CAの後始末後に最終結果を報告する。
+    接続確認と記事取得では、一時CA証明書の後始末を終えてから結果を報告する。
+    後始末に失敗した場合は、設定エラーとして報告する。
 
     Args:
-        argv: プログラム名を除くCLI引数
+        argv: プログラム名を除くCLI引数。省略時は起動時の引数を使用
 
     Returns:
-        準備・接続確認・取得成功0、診断を出せた引数エラー2、競合3、
-        期限124、signal130/143、その他の異常1
+        成功時は0、ロック競合時は3、
+        時間切れは124、SIGINTによる中断は130、SIGTERMによる中断は143、その他の異常は1。
+        内部のロック保持モードでは引数の数が不正なら2、それ以外はlock_workerの終了コード
+
+    Raises:
+        SystemExit: ヘルプ表示は0、引数エラーは2、ヘルプや引数エラーの出力に失敗した場合は1
     """
     started = time.monotonic()
     arguments = list(sys.argv[1:] if argv is None else argv)

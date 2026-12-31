@@ -77,7 +77,7 @@ class FixedCategoryListApiTest(unittest.TestCase):
             output.truncate(0)
 
     def _assert_session_closed(self) -> None:
-        """実dependencyによるcloseの1回試行と明示commit・rollbackの不在を確認"""
+        """セッションのcloseを一度だけ呼び、commitとrollbackは呼ばないことを確認"""
 
         self.session.close.assert_called_once_with()
         self.session.commit.assert_not_called()
@@ -89,7 +89,7 @@ class FixedCategoryListApiTest(unittest.TestCase):
         """例外の入力値を含まない固定HTTP応答とアプリ診断を確認
 
         Args:
-            response: 実dependencyと共通ハンドラを通したHTTP応答
+            response: セッションの管理処理と共通の例外ハンドラーを通したHTTP応答
             status: 失敗の種類に対して契約で定めたHTTPステータス
             event: 改行を含む期待するstderrの固定イベント列
         """
@@ -107,7 +107,7 @@ class FixedCategoryListApiTest(unittest.TestCase):
         self.assertEqual(self.stdout.getvalue(), "")
 
     def test_returns_only_saved_public_fields_in_repository_order(self) -> None:
-        """保存済み2定義の公開3項目と返却順・Sessionのclose試行1回を確認"""
+        """保存済みの2件を取得順に公開項目だけで返し、セッションのcloseを一度だけ呼ぶこと"""
 
         response = self.client.get(_PATH)
 
@@ -122,7 +122,7 @@ class FixedCategoryListApiTest(unittest.TestCase):
         self._assert_session_closed()
 
     def test_empty_definitions_return_200_with_empty_items(self) -> None:
-        """取得した定義が空なら200と空itemsを返し、Sessionのcloseを1回試行"""
+        """定義がなければ200と空のitemsを返し、セッションのcloseを一度だけ呼ぶこと"""
 
         self.list_categories.return_value = ()
 
