@@ -5,18 +5,20 @@ from unittest.mock import patch
 from urllib.error import URLError
 
 from press_watch_scraper.env_press import (
-    PRESS_INDEX_URL,
     REQUEST_INTERVAL_SECONDS,
     PressReleaseCrawlResult,
     crawl_press_releases,
 )
+from scraper_test_constants import (
+    ENV_INDEX_URL,
+    EXAMPLE_APRIL_ARCHIVE_URL as APRIL_ARCHIVE_URL,
+    EXAMPLE_INDEX_URL as START_URL,
+    EXAMPLE_MAY_ARCHIVE_URL as MAY_ARCHIVE_URL,
+    MAY_ARCHIVE_PATH,
+)
 
 
-START_URL = 'https://example.com/press/index.html'
-MAY_ARCHIVE_PATH = '/press/202605.html'
 APRIL_ARCHIVE_PATH = '/press/202604.html'
-MAY_ARCHIVE_URL = 'https://example.com/press/202605.html'
-APRIL_ARCHIVE_URL = 'https://example.com/press/202604.html'
 KNOWN_RELEASE_URL = 'https://example.com/press/known.html'
 MAY_RELEASE_TITLE = '5月の発表'
 APRIL_RELEASE_TITLE = '4月の発表'
@@ -339,13 +341,13 @@ class EnvPressCrawlerTest(unittest.TestCase):
         html = (Path(__file__).parent / 'fixtures/env_press_index_sample.html').read_text(
             encoding='utf-8',
         )
-        allowed = {PRESS_INDEX_URL}
+        allowed = {ENV_INDEX_URL}
         with patch(
             'press_watch_scraper._env_press_http.fetch_press_page_html', return_value=html,
         ) as fetch:
             result = crawl_press_releases(all_archive_months=True, snapshot_urls=allowed)
 
-        urls = [PRESS_INDEX_URL, *result.fetched_page_urls]
+        urls = [ENV_INDEX_URL, *result.fetched_page_urls]
         self.assertEqual(len(urls), 3)
         self.assertEqual(allowed, set(urls))
         self.assertEqual([call.args[0] for call in fetch.call_args_list], urls)

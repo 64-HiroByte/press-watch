@@ -15,10 +15,13 @@ from press_watch_scraper._env_press_http import (
     _open_same_origin_url,
     fetch_press_page_html,
 )
+from scraper_test_constants import (
+    EXAMPLE_INDEX_URL as FETCH_URL,
+    EXAMPLE_REDIRECT_URL,
+)
 
 
 EXPECTED_HTML_TEXT = '環境省'
-FETCH_URL = 'https://example.com/press/index.html'
 TIMEOUT_SECONDS = 3.5
 INVALID_UTF8_BYTES = b'\xff'
 DECODE_REPLACEMENT_CHARACTER = '�'
@@ -177,9 +180,8 @@ class RateLimitedTransportTest(unittest.TestCase):
     def test_same_origin_redirect_uses_limiter_for_both_requests(self) -> None:
         """初回要求と同一オリジンredirect先の両方を制御すること"""
 
-        redirected_url = 'https://example.com/press/redirected.html'
         redirect_headers = Message()
-        redirect_headers['Location'] = redirected_url
+        redirect_headers['Location'] = EXAMPLE_REDIRECT_URL
         redirect_response = Mock(
             code=302,
             msg='Found',
@@ -206,7 +208,7 @@ class RateLimitedTransportTest(unittest.TestCase):
         self.assertEqual(rate_limiter.wait.call_args_list, [call(), call()])
         self.assertEqual(
             [opened.args[1].full_url for opened in open_request.call_args_list],
-            [FETCH_URL, redirected_url],
+            [FETCH_URL, EXAMPLE_REDIRECT_URL],
         )
 
     def test_open_uses_same_limiter_for_http_and_https_handlers(self) -> None:
@@ -415,13 +417,13 @@ class EnvPressFetchTest(unittest.TestCase):
             302,
             'Found',
             Message(),
-            'https://example.com/press/redirected.html',
+            EXAMPLE_REDIRECT_URL,
         )
 
         self.assertIsNotNone(redirected)
         self.assertEqual(
             redirected.full_url,
-            'https://example.com/press/redirected.html',
+            EXAMPLE_REDIRECT_URL,
         )
 
     def test_redirect_handler_checks_effective_port(self) -> None:
