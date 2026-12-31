@@ -52,7 +52,7 @@ Python 3.14.6で全129件を読み、[予備調査と同じ数え方](python-qua
 
 | 場所 | 判断と理由 | 確認するテスト |
 | --- | --- | --- |
-| [監督処理](../apps/api/src/press_watch_api/commands/_job_supervisor.py) 48〜51、190〜227行 | 条件式で回収が進む理由を示し、PIDが0の場合と子がいない場合を区別する。取得側の回収後に解放を要求し、送信失敗時も終了を待つ。先に確定した失敗と待機上限を保ち、加算値の由来は推測しない | [定期取得](../apps/api/tests/test_run_fetch_job.py) の競合・強制回収・最終報告と、[解放要求失敗時の確認](python-quality.md#2-例外処理と終了条件) |
+| [プロセス管理処理](../apps/api/src/press_watch_api/commands/_job_supervisor.py) 48〜51、190〜227行 | 条件式で回収が進む理由を示し、PIDが0の場合と子がいない場合を区別する。取得側の回収後に解放を要求し、送信失敗時も終了を待つ。先に確定した失敗と待機上限を保ち、加算値の由来は推測しない | [定期取得](../apps/api/tests/test_run_fetch_job.py) の競合・強制回収・最終報告と、[解放要求失敗時の確認](python-quality.md#2-例外処理と終了条件) |
 | [ロック保持](../apps/api/src/press_watch_api/commands/_job_lock.py) 68〜77行、[子プロセスの停止](../apps/api/src/press_watch_api/commands/_scraper_process.py) 165〜177行 | 通信相手へ失敗を返せない場合と、既にプロセスが存在しない場合の違いを明記する。失敗終了、通信路の解放、子の終了待ちを残す | 定期取得の通信切断、[起動失敗と割り込み](../apps/api/tests/test_scraper_process.py) |
 | [APIの診断](../apps/api/src/press_watch_api/commands/_cli_diagnostics.py) 70〜124行、[定期取得の報告](../apps/api/src/press_watch_api/commands/run_fetch_job.py) 58〜68行、[scraperの出力](../packages/scraper/src/press_watch_scraper/_cli_diagnostics.py) 89〜95行 | 診断先の障害を無視できる範囲と、元の出力失敗を呼び出し側に伝える経路を区別する。両者を一律に握りつぶさない | [診断先の閉鎖・詰まり](../apps/api/tests/test_cli_diagnostics.py)、[CLI出力](../packages/scraper/tests/test_cli_output.py) |
 
@@ -102,8 +102,8 @@ Python 3.14.6で全129件を読み、[予備調査と同じ数え方](python-qua
 | 計画・進捗・設計・検証の文書 | 6 | 25 | 26 |
 
 [進捗表](tasks.md) の562行目は、リンクの表示名とアンカーの両方に同じ語がある。
-「監督」以外は関連箇所から例を選んだ段階で、コメント・Docstring・技術文書全体の点検はまだ行っていない。
-[日本語の基準](python-quality.md#日本語で処理を説明するときの基準) に従い、6bと6cでその時点の実装と照合して判断する。
+この時点では「監督」以外の表現は関連箇所から例を選ぶにとどめ、コメント・Docstring・技術文書の横断点検は行っていなかった。
+[日本語の基準](python-quality.md#日本語で処理を説明するときの基準) に従い、6bと6cで実装と照合した結果を[コメントとDocstringの再点検](#コメントとdocstringの再点検) と [技術文書の再点検](#技術文書の再点検) にまとめた。
 
 | 場所 | 読み取りにくい点 | 修正の候補と確認する内容 |
 | --- | --- | --- |
@@ -152,7 +152,7 @@ git ls-files -z '*.py' | xargs -0 ruff check --isolated --no-cache --no-fix \
   [CLIテスト補助](../packages/scraper/tests/cli_test_support.py) 16行の1件も、[基本](../packages/scraper/tests/test_cli.py)・[月別](../packages/scraper/tests/test_cli_archive.py)・[巡回状態](../packages/scraper/tests/test_cli_crawl_state.py) から読み込まれている。
   残る[モデルのテスト](../apps/api/tests/test_fixed_category_models.py) 11行は、直後の `Base` の読み込みでも[パッケージの初期化](../apps/api/src/press_watch_api/models/__init__.py)が起きるため、明示的なimportが必須とは限らない。
   単独実行でテーブル登録を確認するまでは残す。
-- 監督処理149行の和文コメントはインデント込み59文字でもRuffでは幅100と判定され、E501とW505の両方に該当した。
+- プロセス管理処理の149行目の和文コメントはインデント込み59文字でもRuffでは幅100と判定され、E501とW505の両方に該当した。
   一方、TLSテスト71〜72行と定期取得テスト224行の接続URLを含む行は99文字を超えても検出されなかった。
   W505でも空白で分かれない一続きの説明が検出されない場合がある。
   URL、和文、テストの期待文字列は元の値と読みやすさを人が確認する。
@@ -204,3 +204,15 @@ git ls-files -z '*.py' | xargs -0 ruff check --isolated --no-cache --no-fix \
 18ファイルの変更前後で、Docstringの本文と位置情報を除いた構文木が一致した。
 OpenAPIと、定期取得・記事取得と保存・固定カテゴリの初期投入と再分類・scraperの各CLIのヘルプも一致した。
 129ファイルを再集計すると、79文字超は863行、うち99文字超は38行で、72文字を超えるコメントだけの行とDocstringはなかった。
+
+## 技術文書の再点検
+
+[コメントとDocstringの再点検](#コメントとdocstringの再点検) 後に、Pythonの実装とテストに関係する次の文書を照合した。
+
+- [責務分割の計画](python-refactoring.md#13a-プロセス管理)、[品質向上計画](python-quality.md#2-例外処理と終了条件)、[進捗表](tasks.md)、[技術構成](tech-stack.md) では、プロセス管理の範囲と報告する関数を区別した。
+  見出しと進捗表のリンクをそろえ、本書の過去の検索語・件数や当時の表現の引用は比較のために残した。
+- [検証手順](testing.md#定期取得管理コマンドを検証する) と [定期取得の運用](scheduled-fetch.md#db権限と実行保護) は、ロック競合と中断の順序、終了コード、一時CA証明書の後始末と報告の関係を明確にした。
+  [要件](requirements.md#25-定期取得) は自動実行と失敗の確認方法を定めており、処理の詳細は運用文書に委ねた。
+- [分類設計](fixed-categories.md#分類方法) と [再分類の手順](data-operations.md#既存報道発表を固定カテゴリで再分類する) では、重複を見送る新規保存と全件を処理する再分類を区別し、ロールバックの対象と、コミットの成否を確認できない場合の注意点を明記した。
+- [取得仕様](scraping-env-go-jp.md) では、要求の開始間隔を共有する範囲とrobots.txtの転送を拒否する条件を明記した。
+  過去の取得で測定した時間や件数は当時の結果として維持した。

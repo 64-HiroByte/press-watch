@@ -559,7 +559,7 @@ READMEと構成図に分割後の構成を反映できるよう、Phase 9の仕�
 
 - [x] 11 [DB接続設定を独立させる](python-refactoring.md#11-db接続設定)
 - [x] 12 [DBロック保持を独立させる](python-refactoring.md#12-dbロック保持)
-- [x] 13a [プロセス監督を独立させる](python-refactoring.md#13a-プロセス監督)
+- [x] 13a [プロセス管理を独立させる](python-refactoring.md#13a-プロセス管理)
 - [x] 13b [一時CAの後始末失敗時の二重報告を修正する](python-refactoring.md#13b-二重報告の修正)
 
 ### グループ6 実データ検証補助
@@ -597,7 +597,7 @@ READMEと構成図に分割後の構成を反映できるよう、Phase 9の仕�
 - [x] 5b [APIテストの合成記事URLを整理する](python-quality.md#5b-apiのテスト用url)（#111）
 - [x] 6a [行長・import・命名を再点検して、残った改善箇所を整える](python-quality.md#6a-コードスタイルの仕上げ)（#143）
 - [x] 6b [コメントとDocstringを実装・テストと照合し、自然な日本語に整える](python-quality.md#6b-コメントとdocstringの日本語改善)
-- [ ] 6c [関連する技術文書の日本語を整え、用語と参照先を確認する](python-quality.md#6c-技術文書の日本語改善)
+- [x] 6c [関連する技術文書の日本語を整え、用語と参照先を確認する](python-quality.md#6c-技術文書の日本語改善)
 
 ### 横断確認と統合
 
