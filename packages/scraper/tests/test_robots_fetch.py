@@ -13,6 +13,7 @@ from unittest.mock import Mock, patch
 from press_watch_scraper import __main__ as cli, _env_press_http as env
 from cli_test_support import _FakeClock, _archive_html_by_url, _run_cli_raw
 from http_test_support import Response
+from scraper_test_constants import EXPECTED_USER_AGENT
 
 
 class RobotsFetchTest(unittest.TestCase):
@@ -192,7 +193,9 @@ class RobotsFetchTest(unittest.TestCase):
                     [item[1] for item in starts],
                     [0, 3, 6] if allowed else [0, 3],
                 )
-                self.assertTrue(all(item[2] == env.USER_AGENT for item in starts))
+                self.assertTrue(
+                    all(item[2] == EXPECTED_USER_AGENT for item in starts)
+                )
 
     def test_robots_redirect_does_not_follow_location(self) -> None:
         """robots.txtの転送応答を閉じ、転送先に要求を送らないこと"""
@@ -321,7 +324,7 @@ class RobotsFetchTest(unittest.TestCase):
                 self.assertEqual(opened.call_count, 2)
                 self.assertEqual(
                     opened.call_args_list[0].args[1].get_header('User-agent'),
-                    env.USER_AGENT,
+                    EXPECTED_USER_AGENT,
                 )
 
     def test_allowed_root_and_plain_text_parameters_are_preserved(self) -> None:
@@ -366,7 +369,11 @@ class RobotsFetchTest(unittest.TestCase):
             ) as opened:
                 code, stdout, stderr = _run_cli_raw('--url', 'https://example.com/press/')
                 self.assertEqual((code, stdout), (1, ''))
-                self.assertIn(f'RobotsCheckError reason=robots check failed: {reason}', stderr)
+                self.assertEqual(
+                    stderr,
+                    'error: target=--url exception=RobotsCheckError '
+                    f'reason=robots check failed: {reason}\n',
+                )
                 self.assertNotIn('dummy-private', stderr)
                 self.assertEqual(opened.call_count, 1)
 

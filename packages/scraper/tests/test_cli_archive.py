@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from press_watch_scraper import __main__ as cli, _env_press_http
+from press_watch_scraper import _env_press_http
 
 from cli_test_support import (
     APRIL_RELEASE_TITLE,
@@ -199,7 +199,7 @@ class ScraperArchiveCliTest(unittest.TestCase):
             known_urls_path = Path(temp_dir) / 'known-release-urls.txt'
             known_urls_path.write_text(
                 f'\n{EXAMPLE_MAY_RELEASE_URL}\n\n',
-                encoding=cli.JSON_OUTPUT_ENCODING,
+                encoding='utf-8',
             )
 
             with patch.object(

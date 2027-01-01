@@ -10,7 +10,9 @@ from press_watch_scraper.env_press import (
     crawl_press_releases,
 )
 from scraper_test_constants import (
+    ENV_APRIL_ARCHIVE_URL,
     ENV_INDEX_URL,
+    ENV_MAY_ARCHIVE_URL,
     EXAMPLE_APRIL_ARCHIVE_URL as APRIL_ARCHIVE_URL,
     EXAMPLE_INDEX_URL as START_URL,
     EXAMPLE_MAY_ARCHIVE_URL as MAY_ARCHIVE_URL,
@@ -337,7 +339,7 @@ class EnvPressCrawlerTest(unittest.TestCase):
         )
 
     def test_default_snapshot_fetcher_shares_updated_urls(self) -> None:
-        """一覧から追加した月別URLと要求間隔制御を既定の取得処理で共有すること"""
+        """既定の取得処理で許可集合と要求間隔の管理を共有し、5月、4月の順に巡回すること"""
         html = (Path(__file__).parent / 'fixtures/env_press_index_sample.html').read_text(
             encoding='utf-8',
         )
@@ -347,8 +349,9 @@ class EnvPressCrawlerTest(unittest.TestCase):
         ) as fetch:
             result = crawl_press_releases(all_archive_months=True, snapshot_urls=allowed)
 
-        urls = [ENV_INDEX_URL, *result.fetched_page_urls]
-        self.assertEqual(len(urls), 3)
+        months = (ENV_MAY_ARCHIVE_URL, ENV_APRIL_ARCHIVE_URL)
+        self.assertEqual(result.fetched_page_urls, months)
+        urls = [ENV_INDEX_URL, *months]
         self.assertEqual(allowed, set(urls))
         self.assertEqual([call.args[0] for call in fetch.call_args_list], urls)
         limiter = fetch.call_args_list[0].kwargs['rate_limiter']

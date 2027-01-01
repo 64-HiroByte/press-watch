@@ -133,7 +133,8 @@ DB統合ジョブはジョブ全体を省略するため、PostgreSQLサービ�
 変更判定や空白確認が失敗した場合、または判定結果が`true`・`false`以外の場合は、API・scraperジョブを失敗させます。
 必須チェックが未報告になることを避けるため、workflow全体を`paths`などで省略する構成にはしません。
 
-実行時のコマンドは、この文書のAPI unittest・scraper unittest・PostgreSQL 17 DB統合テストの手順と同じです。
+CIと手元の手順では、API・scraperの単体テストとPostgreSQL 17の統合テストに同じテストモジュールを使います。
+手元の手順では、環境ファイルから設定を読み込まないように、CIの `uv run --locked` に `--no-env-file` を加えます。
 CIのDB統合テストはGitHub Actions内の一時的なPostgreSQL 17を使い、開発DBやSupabaseには接続しません。
 通常CIでは実データスナップショット検証1件をskipします。
 確認結果は成功とskipを分けて記録し、CI全体の成功だけで製品テストを実行済みとは判断しません。

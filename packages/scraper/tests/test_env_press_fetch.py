@@ -6,8 +6,6 @@ from urllib.request import Request, build_opener
 
 from press_watch_scraper._env_press_http import (
     InvalidFetchUrlError,
-    UNSAFE_REDIRECT_REASON,
-    USER_AGENT,
     _RateLimitedHTTPHandler,
     _RateLimitedHTTPSHandler,
     _RequestRateLimiter,
@@ -18,6 +16,7 @@ from press_watch_scraper._env_press_http import (
 from scraper_test_constants import (
     EXAMPLE_INDEX_URL as FETCH_URL,
     EXAMPLE_REDIRECT_URL,
+    EXPECTED_USER_AGENT,
 )
 
 
@@ -306,7 +305,7 @@ class EnvPressFetchTest(unittest.TestCase):
 
         self.assertEqual(html, EXPECTED_HTML_TEXT)
         self.assertEqual(request.full_url, FETCH_URL)
-        self.assertEqual(headers['user-agent'], USER_AGENT)
+        self.assertEqual(headers['user-agent'], EXPECTED_USER_AGENT)
         self.assertEqual(
             mock_open_url.call_args.args[1],
             TIMEOUT_SECONDS,
@@ -448,7 +447,7 @@ class EnvPressFetchTest(unittest.TestCase):
         response = Mock()
         with self.assertRaisesRegex(
             HTTPError,
-            UNSAFE_REDIRECT_REASON,
+            'redirect target rejected',
         ) as raised:
             _SameOriginRedirectHandler().redirect_request(
                 Request(FETCH_URL),
