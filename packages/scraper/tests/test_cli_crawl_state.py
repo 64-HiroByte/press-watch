@@ -269,7 +269,7 @@ class ScraperCrawlStateCliTest(unittest.TestCase):
             output_path = Path(temp_dir) / 'snapshot.json'
             output_path.write_text(
                 EXISTING_OUTPUT_JSON,
-                encoding=cli.JSON_OUTPUT_ENCODING,
+                encoding='utf-8',
             )
 
             with patch.object(
@@ -288,7 +288,7 @@ class ScraperCrawlStateCliTest(unittest.TestCase):
                 (state_dir / 'manifest.json').read_text(encoding='utf-8')
             )
             output_after_failure = output_path.read_text(
-                encoding=cli.JSON_OUTPUT_ENCODING
+                encoding='utf-8'
             )
 
             with patch.object(
@@ -376,7 +376,11 @@ class ScraperCrawlStateCliTest(unittest.TestCase):
                 self.assertEqual((code, stdout), (1, ''))
                 reason = 'robots check failed'
                 expected = f'{reason}: {detail}' if detail else reason
-                self.assertTrue(stderr.endswith(f'exception=RobotsCheckError reason={expected}\n'))
+                self.assertEqual(
+                    stderr,
+                    'error: target=--url exception=RobotsCheckError '
+                    f'reason={expected}\n',
+                )
                 manifest = (state_dir / 'manifest.json').read_text(encoding='utf-8')
                 failure = json.loads(manifest)['pages'][0]['failure']
                 self.assertEqual(failure['exception'], 'RobotsCheckError')
@@ -1207,7 +1211,7 @@ class ScraperCrawlStateCliTest(unittest.TestCase):
             known_urls_path = Path(temp_dir) / 'known-release-urls.txt'
             known_urls_path.write_text(
                 EXAMPLE_MAY_RELEASE_URL,
-                encoding=cli.JSON_OUTPUT_ENCODING,
+                encoding='utf-8',
             )
 
             with patch.object(_env_press_http, FETCH_PRESS_PAGE_HTML_ATTR) as mock_fetch:

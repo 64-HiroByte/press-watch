@@ -84,7 +84,7 @@ class ScraperOutputCliTest(unittest.TestCase):
             )
 
             saved_json = output_path.read_text(
-                encoding=cli.JSON_OUTPUT_ENCODING,
+                encoding='utf-8',
             )
 
         self.assertEqual(exit_code, 0)
@@ -115,7 +115,7 @@ class ScraperOutputCliTest(unittest.TestCase):
             stderr,
         )
         self.assertIn(
-            f'waiting {cli.REQUEST_INTERVAL_SECONDS:g}s before request 2',
+            'waiting 3s before request 2',
             stderr,
         )
         self.assertIn(
@@ -127,8 +127,7 @@ class ScraperOutputCliTest(unittest.TestCase):
             stderr,
         )
         self.assertIn(
-            f'request 3 started at '
-            f'+{cli.REQUEST_INTERVAL_SECONDS * 2:.3f}s',
+            'request 3 started at +6.000s',
             stderr,
         )
 
@@ -154,7 +153,7 @@ class ScraperOutputCliTest(unittest.TestCase):
                 )
 
             saved_payload = json.loads(
-                output_path.read_text(encoding=cli.JSON_OUTPUT_ENCODING)
+                output_path.read_text(encoding='utf-8')
             )
 
         self.assertEqual(exit_code, 0)
@@ -165,7 +164,7 @@ class ScraperOutputCliTest(unittest.TestCase):
             stderr,
         )
         self.assertIn(
-            f'waiting {cli.REQUEST_INTERVAL_SECONDS:g}s before request 2',
+            'waiting 3s before request 2',
             stderr,
         )
         self.assertIn(
@@ -173,11 +172,10 @@ class ScraperOutputCliTest(unittest.TestCase):
             stderr,
         )
 
-    # 実行時エラーでは、stderr、終了コード、途中JSONを出さないことを確認する。
     def test_main_outputs_runtime_error_to_stderr_on_fetch_error(
         self,
     ) -> None:
-        """HTMLの取得に失敗した場合、例外本文を伏せて通信エラーを報告し、終了コード1を返すこと"""
+        """HTML取得失敗時は標準出力を空にし、例外本文を伏せて通信エラーを報告して1を返すこと"""
 
         # URL取得だけを失敗させ、CLIの失敗時出力を確認する。
         with patch.object(_env_press_http, FETCH_PRESS_PAGE_HTML_ATTR) as mock_fetch:
@@ -315,7 +313,7 @@ class ScraperOutputCliTest(unittest.TestCase):
             output_path = Path(temp_dir) / 'snapshot.json'
             output_path.write_text(
                 EXISTING_OUTPUT_JSON,
-                encoding=cli.JSON_OUTPUT_ENCODING,
+                encoding='utf-8',
             )
 
             with patch.object(_env_press_http, FETCH_PRESS_PAGE_HTML_ATTR) as mock_fetch:
@@ -327,7 +325,7 @@ class ScraperOutputCliTest(unittest.TestCase):
                 )
 
             saved_json = output_path.read_text(
-                encoding=cli.JSON_OUTPUT_ENCODING,
+                encoding='utf-8',
             )
 
         self.assertEqual(exit_code, 1)
@@ -502,7 +500,7 @@ class ScraperOutputCliTest(unittest.TestCase):
                 exit_code = cli.main()
 
             saved_payload = json.loads(
-                output_path.read_text(encoding=cli.JSON_OUTPUT_ENCODING)
+                output_path.read_text(encoding='utf-8')
             )
 
         self.assertEqual(exit_code, 1)

@@ -308,7 +308,7 @@ class ScraperCliTest(unittest.TestCase):
             known_urls_path = Path(temp_dir) / 'known-release-urls.txt'
             known_urls_path.write_text(
                 EXAMPLE_MAY_RELEASE_URL,
-                encoding=cli.JSON_OUTPUT_ENCODING,
+                encoding='utf-8',
             )
 
             with patch(
