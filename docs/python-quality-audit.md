@@ -216,3 +216,25 @@ OpenAPIと、定期取得・記事取得と保存・固定カテゴリの初期�
 - [分類設計](fixed-categories.md#分類方法) と [再分類の手順](data-operations.md#既存報道発表を固定カテゴリで再分類する) では、重複を見送る新規保存と全件を処理する再分類を区別し、ロールバックの対象と、コミットの成否を確認できない場合の注意点を明記した。
 - [取得仕様](scraping-env-go-jp.md) では、要求の開始間隔を共有する範囲とrobots.txtの転送を拒否する条件を明記した。
   過去の取得で測定した時間や件数は当時の結果として維持した。
+
+## Pythonの書き方とテストの独立性の横断確認
+
+`9d88f15` からの変更と、API・scraperの実装、呼び出し元、テスト、補助コードを照合した。
+処理順や副作用が重要な箇所では、明示的なループと標準ライブラリの使い分けが適切だった。
+一方、実行結果や製品の定数を使って期待値を作るテストには、製品の誤変更に追従する箇所が残っていた。
+
+| 判断 | 対象と理由 |
+| --- | --- |
+| 修正する | [全月保存](../packages/scraper/tests/test_snapshot_fetch.py) と [巡回](../packages/scraper/tests/test_env_press_crawl.py) では、テスト専用の一覧・月別URLを使った。取得の順序、戻り値の順序、許可するURLの集合をそれぞれ確認できる |
+| 修正する | [HTTP要求](../packages/scraper/tests/test_env_press_fetch.py) と [CLI出力](../packages/scraper/tests/test_cli_output.py) では、User-Agent、転送拒否の理由、待機時間、ファイルの文字コードを製品の定義から独立させた |
+| 修正する | [通常取得](../packages/scraper/tests/test_robots_fetch.py) と [巡回記録を残す取得](../packages/scraper/tests/test_cli_crawl_state.py) で、robots.txtの失敗時に標準エラー出力全体を照合する。詳細表示なしで余分な行やURLが出た場合も検出できる |
+| 現状を維持する | [記事保存](../apps/api/src/press_watch_api/services/press_release_save.py) は全入力を検証した後、辞書の `setdefault` で最初の記事を残し、`batched` で分割する。検証を遅らせると後続の入力不備が判明する前に保存を始めてしまう |
+| 現状を維持する | [月別巡回](../packages/scraper/src/press_watch_scraper/env_press.py) は空の月と既知の記事だけの月を区別する。`all` は空の入力でも真になるため、記事の有無を先に確認する |
+| 現状を維持する | [プロセス管理](../apps/api/src/press_watch_api/commands/_job_supervisor.py) は子孫の回収、ロック解放要求、終了待ちの順序を明示する。[診断](../packages/scraper/src/press_watch_scraper/_failure_diagnostics.py) は原因の型と表示を許可する理由を順に確認し、例外の本文をそのまま出さない |
+| 別途対応する | 月別リンクの重複除去は停止判定と巡回対象の選択で二度行う。一覧の再利用は選択関数の前提を変えるため、初出優先、同年月の順序、上限と停止理由を併せて検証する変更に分ける |
+| 別途対応する | プロセス管理でシグナル設定後に `socketpair()` が失敗すると、同じPythonプロセスで後続処理を続けた場合にSIGINT・SIGTERMのハンドラーが元に戻っていない。初期化失敗時の復元は既存の動作を変えるため、別に扱う |
+
+テストの修正後、Python 129ファイルで79文字を超える行は860行、99文字を超える行はテストと補助コードの38行だった。
+72文字を超えるコメントだけの行とDocstringの行はなかった。
+行長の例外や再公開する名前は個別に判断する必要があるため、Ruffは引き続き手元で任意に利用し、CIには追加しない。
+開発手順と検証対象は変わらないためREADMEは維持し、[検証手順](testing.md#ciの実行範囲と必須チェック) で手元とCIのオプションの違いを明記した。
