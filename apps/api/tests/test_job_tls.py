@@ -5,6 +5,7 @@ from pathlib import Path
 import stat
 import unittest
 from unittest.mock import patch
+
 from sqlalchemy.engine import make_url
 
 from press_watch_api.db_tls import certificate_environment

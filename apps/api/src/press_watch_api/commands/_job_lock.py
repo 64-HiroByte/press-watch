@@ -1,4 +1,4 @@
-"""定期取得のDBセッションロックの保持と監督側への状態通知"""
+"""定期取得のDBセッションロックの保持と親プロセスへの状態通知"""
 
 import os
 import socket
@@ -10,6 +10,11 @@ from press_watch_api.config import DATABASE_URL_ENV
 
 LOCK_KEY = 0x5052455353574154
 HEARTBEAT_SECONDS = 5
+
+# ロックを保持する接続の待ち時間は、保存用の接続とは別に設定する。
+_CONNECT_TIMEOUT_SECONDS = 5
+_STATEMENT_TIMEOUT_MS = 5_000
+_LOCK_TIMEOUT_MS = 5_000
 
 
 def lock_worker(expected_identity: tuple[str, str] | None = None) -> int:
@@ -39,8 +44,11 @@ def lock_worker(expected_identity: tuple[str, str] | None = None) -> int:
             password=url.password,
             sslmode='verify-full',
             sslrootcert=os.environ['PGSSLROOTCERT'],
-            connect_timeout=5,
-            options='-c statement_timeout=5000 -c lock_timeout=5000',
+            connect_timeout=_CONNECT_TIMEOUT_SECONDS,
+            options=(
+                f'-c statement_timeout={_STATEMENT_TIMEOUT_MS} '
+                f'-c lock_timeout={_LOCK_TIMEOUT_MS}'
+            ),
             autocommit=True,
         ) as connection:
             if expected_identity is not None:
@@ -70,6 +78,7 @@ def lock_worker(expected_identity: tuple[str, str] | None = None) -> int:
             if channel is not None:
                 channel.send(b'failed')
         except OSError:
+            # 親プロセスに通知できなくても、終了コードで失敗を伝える。
             pass
         return 1
     finally:

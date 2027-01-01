@@ -44,11 +44,16 @@ def _group_alive(process: subprocess.Popen) -> bool:
     """
     process.poll()
     if process.returncode is not None:
-        try:
-            while os.waitpid(-process.pid, os.WNOHANG)[0]:
-                pass
-        except ChildProcessError:
-            pass
+        # 親プロセスが引き取った子孫のうち、終了したものを1件ずつ回収する。
+        while True:
+            try:
+                pid, _ = os.waitpid(-process.pid, os.WNOHANG)
+            except ChildProcessError:
+                # このグループには、親プロセスが終了を待つ子がもういない。
+                break
+            if pid == 0:
+                # 子プロセスは残っているが、今すぐ回収できるものはない。
+                break
     try:
         os.killpg(process.pid, 0)
         return True
@@ -78,13 +83,13 @@ def supervise_processes(
         check_only: ロック取得・解放の確認だけを行うか
 
     Returns:
-        後始末の成否を反映した未報告の終了理由と終了コード
+        後始末の成否を反映した終了理由と終了コードの組。結果の報告は呼び出し元が行う
     """
     started = time.monotonic()
     received_signal = 0
 
     def on_signal(number, _frame) -> None:
-        """追加シグナルでも後片付けの順序を維持するための停止要求記録
+        """停止要求が重なっても後始末の順序を保つため、最初のシグナルだけを記録
 
         Args:
             number: OSから受けたシグナル
@@ -195,23 +200,20 @@ def supervise_processes(
             while _group_alive(worker) and time.monotonic() < until:
                 time.sleep(.02)
             _signal_group(worker, signal.SIGKILL)
-            # 取得プロセスと同じグループの全プロセスを回収してから、ロックの解放を要求する。
+            # 次のジョブと取得処理が重ならないよう、回収を終えるまで解放を要求しない。
             while _group_alive(worker):
                 time.sleep(.02)
         if lock_process is not None:
             try:
                 parent.send(b'stop')
             except OSError:
+                # 送信の失敗だけではロック保持プロセスが終了したか分からない。
                 pass
+            # 後始末の失敗で、既に確定した取得失敗や中断の理由を上書きしない。
             try:
-                lock_release_timeout = max(
-                    0,
-                    min(
-                        RESPONSE_SECONDS + .2,
-                        cleanup_deadline - time.monotonic(),
-                    ),
-                )
-                lock_process.wait(timeout=lock_release_timeout)
+                remaining = cleanup_deadline - time.monotonic()
+                release_timeout = max(0, min(RESPONSE_SECONDS + .2, remaining))
+                lock_process.wait(timeout=release_timeout)
             except subprocess.TimeoutExpired:
                 lock_process.kill()
                 lock_process.wait()

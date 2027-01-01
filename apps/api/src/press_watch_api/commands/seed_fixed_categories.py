@@ -48,7 +48,10 @@ def main(
     parser = argparse.ArgumentParser(
         description="Seed bundled fixed categories.", add_help=False, exit_on_error=False,
     )
-    parser.add_argument("-h", "--help", action="store_true", help="show this help message and exit")
+    parser.add_argument(
+        "-h", "--help", action="store_true",
+        help="show this help message and exit",
+    )
     try:
         args = parser.parse_args(argv)
     except argparse.ArgumentError as exc:

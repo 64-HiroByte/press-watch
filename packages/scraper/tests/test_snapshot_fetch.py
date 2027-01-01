@@ -11,14 +11,20 @@ from press_watch_scraper import _env_press_http as env
 from press_watch_scraper._env_press_html import parse_press_releases
 from cli_test_support import _FakeClock, _run_cli_raw
 from http_test_support import Response
+from scraper_test_constants import (
+    ENV_APRIL_ARCHIVE_URL,
+    ENV_INDEX_URL,
+    ENV_MAY_ARCHIVE_URL,
+    ENV_ORIGIN_URL,
+)
 
 
 class SnapshotTest(unittest.TestCase):
     """公式一覧のstate付き全月巡回を実openerと模擬送信で確認"""
 
-    robots = f'{env.BASE_URL}/robots.txt'
-    may = f'{env.BASE_URL}/press/202605.html'
-    april = f'{env.BASE_URL}/press/202604.html'
+    robots = f'{ENV_ORIGIN_URL}/robots.txt'
+    may = ENV_MAY_ARCHIVE_URL
+    april = ENV_APRIL_ARCHIVE_URL
     index = Path(__file__).parent / 'fixtures' / 'env_press_index_sample.html'
 
     def setUp(self) -> None:
@@ -68,7 +74,7 @@ class SnapshotTest(unittest.TestCase):
                 self.state = Path(tmp) / 'state'
                 html = self.index.read_bytes().replace(b'/press/202604.html', href.encode())
                 self._crawl([Response(b'User-agent: *'), Response(html, 'text/html')],
-                            [self.robots, env.PRESS_INDEX_URL])
+                            [self.robots, ENV_INDEX_URL])
                 self._crawl([], [], resume=True)
 
     def test_reject_page_redirect(self) -> None:
@@ -76,7 +82,7 @@ class SnapshotTest(unittest.TestCase):
         redirect = Response(b'')
         redirect.code = 302
         redirect.headers['Location'] = '/press/article.html'
-        self._crawl([Response(b'User-agent: *'), redirect], [self.robots, env.PRESS_INDEX_URL])
+        self._crawl([Response(b'User-agent: *'), redirect], [self.robots, ENV_INDEX_URL])
 
     def test_reject_redirect_to_another_planned_month(self) -> None:
         """巡回対象の別月への転送も新規取得・再開ともに送信前に拒否すること"""
@@ -85,7 +91,7 @@ class SnapshotTest(unittest.TestCase):
             expected = [self.robots]
             if not resume:
                 responses.append(Response(self.index.read_bytes(), 'text/html'))
-                expected.append(env.PRESS_INDEX_URL)
+                expected.append(ENV_INDEX_URL)
             redirect = Response(b'')
             redirect.code = 302
             redirect.headers['Location'] = self.april
@@ -101,10 +107,10 @@ class SnapshotTest(unittest.TestCase):
         with patch.object(env, 'fetch_press_page_html', wraps=env.fetch_press_page_html) as fetch:
             self._crawl([robots, Response(relative + page, 'text/html'),
                          Response(page, 'text/html'), Response(page, 'text/html')],
-                        [self.robots, env.PRESS_INDEX_URL, self.may, self.april], success=True)
+                        [self.robots, ENV_INDEX_URL, self.may, self.april], success=True)
         self.assertEqual(fetch.call_count, 3)
         allowed = fetch.call_args_list[0].kwargs['snapshot_urls']
-        self.assertEqual(allowed, {env.PRESS_INDEX_URL, self.may, self.april})
+        self.assertEqual(allowed, {ENV_INDEX_URL, self.may, self.april})
         for call in fetch.call_args_list:
             self.assertIs(call.kwargs['snapshot_urls'], allowed)
         self._crawl([], [], success=True, resume=True)
@@ -121,7 +127,7 @@ class SnapshotTest(unittest.TestCase):
                 self.state = Path(tmp) / 'state'
                 html = page.replace('</section>', notice + '</section>')
                 stderr = self._crawl([Response(b'User-agent: *'), Response(html.encode(), 'text/html')],
-                                     [self.robots, env.PRESS_INDEX_URL])
+                                     [self.robots, ENV_INDEX_URL])
                 self.assertIn('reason=snapshot access restricted', stderr)
                 self.assertFalse((self.state / 'pages/index.html').exists())
 
@@ -130,7 +136,7 @@ class SnapshotTest(unittest.TestCase):
         page = self.index.read_text(encoding='utf-8').replace('テスト会議', 'アクセス制限').encode()
         self._crawl([Response(b'User-agent: *'), Response(page, 'text/html'),
                      Response(page, 'text/html'), Response(page, 'text/html')],
-                    [self.robots, env.PRESS_INDEX_URL, self.may, self.april], success=True)
+                    [self.robots, ENV_INDEX_URL, self.may, self.april], success=True)
 
     def test_reject_response_before_save(self) -> None:
         """不正応答を保存せず、CLIとmanifestに外部入力を含まない固定理由を残すこと"""
@@ -150,7 +156,7 @@ class SnapshotTest(unittest.TestCase):
         redirect.code = 308
         redirect.headers['Location'] = 'https://[dummy-private'
         notice = '<main>現在アクセスが集中しています。dummy-private</main>'
-        for response, reason in (
+        rejected_responses = (
             (partial_page, 'partial snapshot response'),
             (ranged, 'partial snapshot response'),
             (short, 'incomplete snapshot body'),
@@ -159,13 +165,17 @@ class SnapshotTest(unittest.TestCase):
             (Response(page, 'application/pdf'), 'unexpected snapshot response'),
             (Response(notice.encode(), 'text/html'), 'snapshot access restricted'),
             (redirect, 'snapshot redirect rejected'),
-            (Response(page, 'text/html; charset=dummy-private'), 'text decoding or encoding failed'),
-        ):
+            (
+                Response(page, 'text/html; charset=dummy-private'),
+                'text decoding or encoding failed',
+            ),
+        )
+        for response, reason in rejected_responses:
             with self.subTest(reason=reason), tempfile.TemporaryDirectory() as tmp:
                 self.state = Path(tmp) / 'state'
                 stderr = self._crawl(
                     [Response(b'User-agent: *'), Response(page, 'text/html'), response],
-                    [self.robots, env.PRESS_INDEX_URL, self.may],
+                    [self.robots, ENV_INDEX_URL, self.may],
                 )
                 self.assertFalse((self.state / 'pages/archive-0001.html').exists())
                 data = json.loads((self.state / 'manifest.json').read_bytes())
@@ -187,13 +197,13 @@ class SnapshotTest(unittest.TestCase):
         month.headers['Content-Length'] = f' {len(page)}\t'
         month.headers['Content-Length'] = f'0{len(page)}'
         self._crawl([robots, index, month, Response(page, 'text/html')],
-                    [self.robots, env.PRESS_INDEX_URL, self.may, self.april], success=True)
+                    [self.robots, ENV_INDEX_URL, self.may, self.april], success=True)
 
     def test_unconfirmed_empty(self) -> None:
         """理由不明の0件は再解析用に保存し再開しても後続月を要求しないこと"""
         blank = b'<section class="p-press-release-list"></section>'
         self._crawl([Response(b'User-agent: *'), Response(self.index.read_bytes(), 'text/html'),
-                     Response(blank, 'text/html')], [self.robots, env.PRESS_INDEX_URL, self.may])
+                     Response(blank, 'text/html')], [self.robots, ENV_INDEX_URL, self.may])
         self.assertEqual((self.state / 'pages/archive-0001.html').read_bytes(), blank)
         data = json.loads((self.state / 'manifest.json').read_bytes())
         self.assertEqual(data['pages'][1]['status'], 'parse_failed')
@@ -205,7 +215,7 @@ class SnapshotTest(unittest.TestCase):
         page = self.index.read_bytes()
         self._crawl([Response(b'User-agent: *'), Response(page, 'text/html'),
                      Response(empty.encode(), 'text/html'), Response(page, 'text/html')],
-                    [self.robots, env.PRESS_INDEX_URL, self.may, self.april], success=True)
+                    [self.robots, ENV_INDEX_URL, self.may, self.april], success=True)
 
     def test_empty_with_month_table(self) -> None:
         """対象年月の掲載なし表示と月別表が併存する場合に空月と判断すること"""
@@ -226,7 +236,7 @@ class SnapshotTest(unittest.TestCase):
                 parse_press_releases(invalid, self.may, strict=True)
         self._crawl([Response(b'User-agent: *'), Response(page, 'text/html'),
                      Response(empty.encode(), 'text/html'), Response(page, 'text/html')],
-                    [self.robots, env.PRESS_INDEX_URL, self.may, self.april], success=True)
+                    [self.robots, ENV_INDEX_URL, self.may, self.april], success=True)
 
     def test_interval_directives(self) -> None:
         """新規・再開の間隔指定と禁止はrobots取得後に停止すること"""
@@ -271,13 +281,13 @@ class SnapshotTest(unittest.TestCase):
             env.fetch_press_page_html(rate_limiter=limiter)
             with self.assertRaises(env.RobotsCheckError):
                 env.fetch_press_page_html(
-                    rate_limiter=limiter, snapshot_urls={env.PRESS_INDEX_URL},
+                    rate_limiter=limiter, snapshot_urls={ENV_INDEX_URL},
                 )
         self.assertEqual(
             [call.args[1].full_url for call in sent.call_args_list],
-            [self.robots, env.PRESS_INDEX_URL, self.robots],
+            [self.robots, ENV_INDEX_URL, self.robots],
         )
-        self.assertEqual(clock(), 2 * env.REQUEST_INTERVAL_SECONDS)
+        self.assertEqual(clock(), 6.0)
 
     def test_invalid_encoding(self) -> None:
         """タイトル中の不正バイトを置換して保存せず、再開時は同じ月を取り直すこと"""
@@ -285,7 +295,7 @@ class SnapshotTest(unittest.TestCase):
         damaged = page.replace('公募'.encode(), b'\xff')
         self._crawl([Response(b'User-agent: *'), Response(page, 'text/html'),
                      Response(damaged, 'text/html; charset=utf-8')],
-                    [self.robots, env.PRESS_INDEX_URL, self.may])
+                    [self.robots, ENV_INDEX_URL, self.may])
         self.assertFalse((self.state / 'pages/archive-0001.html').exists())
         self._crawl([Response(b'User-agent: *'), Response(page, 'text/html'), Response(page, 'text/html')],
                     [self.robots, self.may, self.april], resume=True, success=True)
@@ -298,14 +308,14 @@ class SnapshotTest(unittest.TestCase):
         redirect.headers['Location'] = '/press/next'
         self._crawl([Response(b'User-agent: *\nCrawl-delay: 1'),
                      Response(page, 'text/html'), redirect, Response(page, 'text/html')],
-                    [self.robots, env.PRESS_INDEX_URL, self.may, f'{env.BASE_URL}/press/next'],
+                    [self.robots, ENV_INDEX_URL, self.may, f'{ENV_ORIGIN_URL}/press/next'],
                     success=True, limited=True)
 
     def test_visible_month_conflict(self) -> None:
         """URLとaria-labelが一致しても表示月が異なる場合は取得しないこと"""
         page = self.index.read_bytes().replace('5月\n'.encode(), '6月\n'.encode())
         self._crawl([Response(b'User-agent: *'), Response(page, 'text/html')],
-                    [self.robots, env.PRESS_INDEX_URL])
+                    [self.robots, ENV_INDEX_URL])
 
     def test_visible_year_conflict(self) -> None:
         """月別表の行とリンクの年が異なる場合は月別ページを要求しないこと"""
@@ -315,5 +325,5 @@ class SnapshotTest(unittest.TestCase):
             'href="/press/202605.html">5月</a></td></tr></table>'
         )
         self._crawl([Response(b'User-agent: *'), Response(page.encode(), 'text/html')],
-                    [self.robots, env.PRESS_INDEX_URL])
+                    [self.robots, ENV_INDEX_URL])
         self._crawl([], [], resume=True)

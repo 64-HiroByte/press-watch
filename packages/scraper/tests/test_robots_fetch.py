@@ -13,6 +13,7 @@ from unittest.mock import Mock, patch
 from press_watch_scraper import __main__ as cli, _env_press_http as env
 from cli_test_support import _FakeClock, _archive_html_by_url, _run_cli_raw
 from http_test_support import Response
+from scraper_test_constants import EXPECTED_USER_AGENT
 
 
 class RobotsFetchTest(unittest.TestCase):
@@ -33,7 +34,7 @@ class RobotsFetchTest(unittest.TestCase):
         response: Response | Exception,
         url: str = 'https://example.com/press/',
     ) -> None:
-        """robotsの禁止・確認失敗時に対象ページがtransportへ届かないことを確認
+        """robots.txtで禁止されている場合や確認に失敗した場合に、対象ページを要求しないことを確認
 
         Args:
             response: robots取得に返す合成応答または送出する例外
@@ -52,7 +53,7 @@ class RobotsFetchTest(unittest.TestCase):
                 self.assertEqual(call.args[1].full_url, robots_url)
 
     def test_request_target_variants_do_not_bypass_disallow(self) -> None:
-        """空パス・fragment・空query・先頭二重slashでも禁止対象を送信しないこと"""
+        """空のパスやクエリ、フラグメント、先頭の二重スラッシュがあっても禁止されたページを要求しないこと"""
         for rule, url in (
             ('/', 'https://example.com?foo=1'),
             ('/', 'https://example.com#part'),
@@ -66,7 +67,7 @@ class RobotsFetchTest(unittest.TestCase):
                 )
 
     def test_disallow_prevents_page_request(self) -> None:
-        """空行や空Disallowがあっても禁止ページを送信しないこと"""
+        """空行や値のないDisallowがあっても禁止されたページを要求しないこと"""
         for rules in (
             'User-agent: *\nDisallow: /press/',
             'User-agent: *\nDisallow:\nDisallow: /press/',
@@ -76,7 +77,7 @@ class RobotsFetchTest(unittest.TestCase):
                 self._assert_page_not_sent(Response(rules.encode()))
 
     def test_failures_prevent_page_request(self) -> None:
-        """不正・未対応・不正応答・通信失敗ではページを開かないこと"""
+        """未対応のルール、不正な応答、通信の失敗で許可を確認できなければページを要求しないこと"""
         bodies = (
             b'User-agent: *\nAllow: /',
             b'User-agent: *\nDisallow: /*',
@@ -130,7 +131,7 @@ class RobotsFetchTest(unittest.TestCase):
             self.assertEqual(opened.call_count, 2)
 
     def test_transport_checks_redirect_and_shares_request_interval(self) -> None:
-        """実openerでrobots・ページ・redirectに同じ間隔を適用し禁止先を送信しないこと"""
+        """robots.txtとページ、転送先への要求に同じ間隔を適用し、禁止された転送先には要求を送らないこと"""
         for target, allowed in (
             ('/press/next', True),
             ('/private', False),
@@ -150,10 +151,10 @@ class RobotsFetchTest(unittest.TestCase):
                     """送信要求を記録して合成HTTP応答を返却
 
                     Args:
-                        _handler: transport handler
+                        _handler: 送信処理を差し替えたHTTPSハンドラー
                         connection: 接続クラス
-                        request: 実openerが送信する要求
-                        kwargs: transportの追加引数
+                        request: urllibが送信処理に渡す要求
+                        kwargs: 送信処理に渡される追加のキーワード引数
 
                     Returns:
                         robotsまたはページの合成応答
@@ -192,10 +193,12 @@ class RobotsFetchTest(unittest.TestCase):
                     [item[1] for item in starts],
                     [0, 3, 6] if allowed else [0, 3],
                 )
-                self.assertTrue(all(item[2] == env.USER_AGENT for item in starts))
+                self.assertTrue(
+                    all(item[2] == EXPECTED_USER_AGENT for item in starts)
+                )
 
     def test_robots_redirect_does_not_follow_location(self) -> None:
-        """robotsの転送応答を閉じて転送先を送信しないこと"""
+        """robots.txtの転送応答を閉じ、転送先に要求を送らないこと"""
         response = Response(b'')
         response.code, response.msg = 302, 'Found'
         response.headers['Location'] = '/press/'
@@ -218,7 +221,7 @@ class RobotsFetchTest(unittest.TestCase):
                 self._assert_page_not_sent(response)
 
     def test_invalid_content_type_prevents_page_request(self) -> None:
-        """不正なメディア型の既定値を許可として扱わずページを送信しないこと"""
+        """メディア型が不正なら、既定値で取得を許可せずページを要求しないこと"""
         for content_type in ('garbage', 'text'):
             with self.subTest(content_type=content_type):
                 self._assert_page_not_sent(Response(b'', content_type))
@@ -321,7 +324,7 @@ class RobotsFetchTest(unittest.TestCase):
                 self.assertEqual(opened.call_count, 2)
                 self.assertEqual(
                     opened.call_args_list[0].args[1].get_header('User-agent'),
-                    env.USER_AGENT,
+                    EXPECTED_USER_AGENT,
                 )
 
     def test_allowed_root_and_plain_text_parameters_are_preserved(self) -> None:
@@ -349,7 +352,7 @@ class RobotsFetchTest(unittest.TestCase):
         redirect = Response(b'')
         redirect.code, redirect.msg = 302, 'dummy-private'
         redirect.headers['Location'] = '/dummy-private'
-        for response, reason in (
+        robots_failures = (
             (Response(b'User-agent: *\nDisallow: /'), 'disallowed'),
             (URLError('dummy-private'), 'fetch failed'),
             (HTTPError('https://example.com/robots.txt', 503, 'dummy-private', {}, None),
@@ -359,13 +362,18 @@ class RobotsFetchTest(unittest.TestCase):
             (interrupted_body, 'invalid response'),
             (Response(b'dummy-private'), 'invalid response'),
             (redirect, 'redirect rejected'),
-        ):
+        )
+        for response, reason in robots_failures:
             with self.subTest(reason=reason), patch.object(
                 env._RateLimitedHTTPSHandler, 'do_open', side_effect=(response,),
             ) as opened:
                 code, stdout, stderr = _run_cli_raw('--url', 'https://example.com/press/')
                 self.assertEqual((code, stdout), (1, ''))
-                self.assertIn(f'RobotsCheckError reason=robots check failed: {reason}', stderr)
+                self.assertEqual(
+                    stderr,
+                    'error: target=--url exception=RobotsCheckError '
+                    f'reason=robots check failed: {reason}\n',
+                )
                 self.assertNotIn('dummy-private', stderr)
                 self.assertEqual(opened.call_count, 1)
 

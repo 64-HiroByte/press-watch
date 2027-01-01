@@ -9,14 +9,19 @@ from press_watch_scraper._env_press_html import (
     parse_archive_month_links,
     parse_press_releases,
 )
+from scraper_test_constants import (
+    ENV_APRIL_ARCHIVE_URL,
+    ENV_FIRST_RELEASE_URL,
+    ENV_MAY_ARCHIVE_URL,
+    ENV_SECOND_RELEASE_URL,
+    EXAMPLE_FIRST_RELEASE_URL,
+    EXAMPLE_INDEX_URL,
+    EXAMPLE_MAY_ARCHIVE_URL,
+)
 
 
-EXPECTED_PRESS_URL = 'https://www.env.go.jp/press/press_00001.html'
 EXPECTED_OLD_STYLE_PRESS_URL = 'https://www.env.go.jp/press/111111_00001.html'
 EXPECTED_ABSOLUTE_PRESS_URL = 'https://example.com/press/external.html'
-EXPECTED_CUSTOM_BASE_PRESS_URL = 'https://example.com/press/press_00001.html'
-EXPECTED_MONTH_URL = 'https://www.env.go.jp/press/202605.html'
-EXPECTED_PREVIOUS_MONTH_URL = 'https://www.env.go.jp/press/202604.html'
 EXPECTED_SOURCE_CATEGORY = '総合政策'
 EXPECTED_TITLE = '令和８年度テスト事業の公募について'
 MANY_LINK_COUNT = 10
@@ -107,7 +112,7 @@ class EnvPressParserTest(unittest.TestCase):
         with self.assertRaisesRegex(InvalidArchiveMonthUrlError, '^unconfirmed archive links$'):
             parse_archive_month_links(link, strict=True)
         links = parse_archive_month_links(f'<div class="c-table-month">{link}</div>', strict=True)
-        self.assertEqual([item.url for item in links], [EXPECTED_MONTH_URL])
+        self.assertEqual([item.url for item in links], [ENV_MAY_ARCHIVE_URL])
 
     # 対象要素がないHTMLでは空の結果を返す。
     def test_parse_press_releases_returns_empty_for_empty_html(
@@ -140,7 +145,7 @@ class EnvPressParserTest(unittest.TestCase):
         self.assertEqual(len(releases), 3)
         self.assertEqual(releases[0].title, EXPECTED_TITLE)
         self.assertEqual(releases[0].published_at, date(2026, 5, 1))
-        self.assertEqual(releases[0].url, EXPECTED_PRESS_URL)
+        self.assertEqual(releases[0].url, ENV_FIRST_RELEASE_URL)
         self.assertEqual(
             releases[0].source_categories,
             (EXPECTED_SOURCE_CATEGORY,),
@@ -152,7 +157,7 @@ class EnvPressParserTest(unittest.TestCase):
         self.assertEqual(releases[1].published_at, date(2026, 5, 1))
         self.assertEqual(
             releases[1].url,
-            'https://www.env.go.jp/press/press_00002.html',
+            ENV_SECOND_RELEASE_URL,
         )
         self.assertEqual(
             releases[1].source_categories,
@@ -165,12 +170,12 @@ class EnvPressParserTest(unittest.TestCase):
         self.assertEqual(len(archive_month_links), 2)
         self.assertEqual(archive_month_links[0].year, 2026)
         self.assertEqual(archive_month_links[0].month, 5)
-        self.assertEqual(archive_month_links[0].url, EXPECTED_MONTH_URL)
+        self.assertEqual(archive_month_links[0].url, ENV_MAY_ARCHIVE_URL)
         self.assertEqual(archive_month_links[1].year, 2026)
         self.assertEqual(archive_month_links[1].month, 4)
         self.assertEqual(
             archive_month_links[1].url,
-            EXPECTED_PREVIOUS_MONTH_URL,
+            ENV_APRIL_ARCHIVE_URL,
         )
 
     # 日付、タイトル、カテゴリ、URLの扱いを確認する。
@@ -215,7 +220,7 @@ class EnvPressParserTest(unittest.TestCase):
         self.assertEqual(len(items), 2)
         self.assertEqual(items[0].title, EXPECTED_TITLE)
         self.assertEqual(items[0].published_at, date(2026, 5, 1))
-        self.assertEqual(items[0].url, EXPECTED_PRESS_URL)
+        self.assertEqual(items[0].url, ENV_FIRST_RELEASE_URL)
         self.assertEqual(items[1].published_at, date(2026, 4, 30))
         self.assertEqual(items[1].url, EXPECTED_OLD_STYLE_PRESS_URL)
 
@@ -266,7 +271,7 @@ class EnvPressParserTest(unittest.TestCase):
 
         self.assertEqual(len(items), 1)
         self.assertEqual(items[0].title, EXPECTED_TITLE)
-        self.assertEqual(items[0].url, EXPECTED_PRESS_URL)
+        self.assertEqual(items[0].url, ENV_FIRST_RELEASE_URL)
 
     def test_parse_press_releases_normalizes_title_text(self) -> None:
         """タイトルの空白とタグ境界を正規化すること"""
@@ -359,12 +364,12 @@ class EnvPressParserTest(unittest.TestCase):
         self.assertEqual(len(items), 2)
         self.assertEqual(items[0].title, '1件目の発表')
         self.assertEqual(items[0].published_at, date(2026, 5, 1))
-        self.assertEqual(items[0].url, EXPECTED_PRESS_URL)
+        self.assertEqual(items[0].url, ENV_FIRST_RELEASE_URL)
         self.assertEqual(items[1].title, '2件目の発表')
         self.assertEqual(items[1].published_at, date(2026, 5, 1))
         self.assertEqual(
             items[1].url,
-            'https://www.env.go.jp/press/press_00002.html',
+            ENV_SECOND_RELEASE_URL,
         )
 
     def test_parse_press_releases_with_many_links_in_same_date_block(
@@ -452,11 +457,11 @@ class EnvPressParserTest(unittest.TestCase):
 
         items = parse_press_releases(
             html,
-            base_url='https://example.com/press/index.html',
+            base_url=EXAMPLE_INDEX_URL,
         )
 
         self.assertEqual(len(items), 1)
-        self.assertEqual(items[0].url, EXPECTED_CUSTOM_BASE_PRESS_URL)
+        self.assertEqual(items[0].url, EXAMPLE_FIRST_RELEASE_URL)
 
     def test_parse_press_releases_keeps_absolute_url(self) -> None:
         """報道発表の絶対URLをそのまま扱うこと"""
@@ -574,7 +579,7 @@ class EnvPressParserTest(unittest.TestCase):
         self.assertEqual(len(links), 1)
         self.assertEqual(links[0].year, 2026)
         self.assertEqual(links[0].month, 5)
-        self.assertEqual(links[0].url, EXPECTED_MONTH_URL)
+        self.assertEqual(links[0].url, ENV_MAY_ARCHIVE_URL)
 
     # 有効な年月表記とURL正規化を確認する。
     def test_parse_archive_month_links_accepts_valid_month_values(
@@ -607,24 +612,24 @@ class EnvPressParserTest(unittest.TestCase):
 
         links = parse_archive_month_links(
             html,
-            base_url='https://example.com/press/index.html',
+            base_url=EXAMPLE_INDEX_URL,
         )
 
         self.assertEqual(len(links), 1)
-        self.assertEqual(links[0].url, 'https://example.com/press/202605.html')
+        self.assertEqual(links[0].url, EXAMPLE_MAY_ARCHIVE_URL)
 
     def test_parse_archive_month_links_keeps_absolute_url(self) -> None:
         """同一オリジンの月別アーカイブ絶対URLを扱うこと"""
 
         html = _archive_month_link(
             '2026年5月',
-            EXPECTED_MONTH_URL,
+            ENV_MAY_ARCHIVE_URL,
         )
 
         links = parse_archive_month_links(html)
 
         self.assertEqual(len(links), 1)
-        self.assertEqual(links[0].url, EXPECTED_MONTH_URL)
+        self.assertEqual(links[0].url, ENV_MAY_ARCHIVE_URL)
 
     def test_archive_month_links_accept_explicit_default_ports(self) -> None:
         """起点で省略された既定ポートを明示した月別リンクを受理"""
@@ -644,7 +649,7 @@ class EnvPressParserTest(unittest.TestCase):
         cases = (
             ('https://www.env.go.jp:8443/press/202605.html', 'cross_origin'),
             (
-                'https://example.com/press/202605.html',
+                EXAMPLE_MAY_ARCHIVE_URL,
                 'cross_origin',
             ),
             (

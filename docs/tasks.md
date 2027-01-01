@@ -559,7 +559,7 @@ READMEと構成図に分割後の構成を反映できるよう、Phase 9の仕�
 
 - [x] 11 [DB接続設定を独立させる](python-refactoring.md#11-db接続設定)
 - [x] 12 [DBロック保持を独立させる](python-refactoring.md#12-dbロック保持)
-- [x] 13a [プロセス監督を独立させる](python-refactoring.md#13a-プロセス監督)
+- [x] 13a [プロセス管理を独立させる](python-refactoring.md#13a-プロセス管理)
 - [x] 13b [一時CAの後始末失敗時の二重報告を修正する](python-refactoring.md#13b-二重報告の修正)
 
 ### グループ6 実データ検証補助
@@ -573,6 +573,38 @@ READMEと構成図に分割後の構成を反映できるよう、Phase 9の仕�
 - [x] READMEと関連文書を点検し、必要な更新を行う
 - [x] [最新の `main` と専用Phaseの組み合わせに対するCIの成功を確認する](python-refactoring.md#統合直前のci照合)
 - [x] [承認後に `main` へ統合し、統合後のCIの成功を確認する](python-refactoring.md#統合後の完了記録)
+
+---
+
+## Phase 11: Pythonコードの品質向上
+
+[品質向上計画](python-quality.md) に沿って、Phase 10で分割した実装とテスト、関連する技術文書の読みやすさを改善する。
+グループ3〜5で新しく書くコメントとDocstringには、[日本語で処理を説明するときの基準](python-quality.md#日本語で処理を説明するときの基準) を適用する。
+[グループごとの一括承認](python-quality.md#一括承認での進め方) で作業を進め、各項目はリンク先の完了条件を確認してからチェックする。
+
+### 計画準備
+
+- [x] 4件のIssueと横断調査の対象、維持する動作、変更単位と検証方法を文書化する
+
+### 点検と改善
+
+- [x] 1 [PEP 8に沿って改善箇所を選び、RuffとCIによる検査の採否を決める](python-quality.md#1-pep-8の点検と検査方法)
+- [x] 2 [例外処理と子プロセスの回収・ロック解放・終了報告の条件を明確にする](python-quality.md#2-例外処理と終了条件)（#189）
+- [x] 3 [ループ・内包表記・`in` 判定の列挙とテストケースの定義を整理する](python-quality.md#3-イテレーションとデータ定義)
+- [x] 4a [診断に表示できる情報を維持し、失敗理由の重複を整理する](python-quality.md#4a-診断理由)（#189）
+- [x] 4b [HTTPステータスとDBのタイムアウトの用途・単位を明確にする](python-quality.md#4b-httpステータスとdbのタイムアウト)（#143）
+- [x] 5a [scraperテストの一覧・月別・記事URLを整理する](python-quality.md#5a-scraperのテスト用url)（#110）
+- [x] 5b [APIテストの合成記事URLを整理する](python-quality.md#5b-apiのテスト用url)（#111）
+- [x] 6a [行長・import・命名を再点検して、残った改善箇所を整える](python-quality.md#6a-コードスタイルの仕上げ)（#143）
+- [x] 6b [コメントとDocstringを実装・テストと照合し、自然な日本語に整える](python-quality.md#6b-コメントとdocstringの日本語改善)
+- [x] 6c [関連する技術文書の日本語を整え、用語と参照先を確認する](python-quality.md#6c-技術文書の日本語改善)
+
+### 横断確認と統合
+
+- [x] 7 [単体・統合テストと全差分のレビューで、動作の維持と各Issueの完了条件を確認する](python-quality.md#7-横断確認と統合)
+- [x] 開発手順・CIへの影響を点検し、必要に応じてREADMEと関連文書を更新する
+- [ ] 承認後に統合PRを作成し、最新の `main` と専用ブランチの組み合わせでCIの成功を確認する
+- [ ] マージの承認後に `main` へ統合し、統合後のCIと本番反映の要否を確認する
 
 ---
 

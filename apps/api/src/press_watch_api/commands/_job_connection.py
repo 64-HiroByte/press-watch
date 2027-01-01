@@ -7,6 +7,12 @@ from sqlalchemy.engine import make_url
 from press_watch_api.config import DATABASE_URL_ENV
 
 
+# 保存用の接続では、接続待ちの秒数もURLのクエリに文字列で渡す。
+_CONNECT_TIMEOUT_SECONDS = '5'
+_STATEMENT_TIMEOUT_MS = 30_000
+_LOCK_TIMEOUT_MS = 5_000
+
+
 def connection_environment(environment: Mapping[str, str]) -> dict[str, str]:
     """対象URLのTLS指定を検証し、親プロセスのlibpq設定を取り除いた接続環境を生成
 
@@ -52,8 +58,11 @@ def connection_environment(environment: Mapping[str, str]) -> dict[str, str]:
     }
     url = url.set(drivername='postgresql+psycopg').update_query_dict(
         {
-            'connect_timeout': '5',
-            'options': '-c statement_timeout=30000 -c lock_timeout=5000',
+            'connect_timeout': _CONNECT_TIMEOUT_SECONDS,
+            'options': (
+                f'-c statement_timeout={_STATEMENT_TIMEOUT_MS} '
+                f'-c lock_timeout={_LOCK_TIMEOUT_MS}'
+            ),
         }
     )
     env[DATABASE_URL_ENV] = url.render_as_string(hide_password=False)

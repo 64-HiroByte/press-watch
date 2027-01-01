@@ -133,7 +133,8 @@ DB統合ジョブはジョブ全体を省略するため、PostgreSQLサービ�
 変更判定や空白確認が失敗した場合、または判定結果が`true`・`false`以外の場合は、API・scraperジョブを失敗させます。
 必須チェックが未報告になることを避けるため、workflow全体を`paths`などで省略する構成にはしません。
 
-実行時のコマンドは、この文書のAPI unittest・scraper unittest・PostgreSQL 17 DB統合テストの手順と同じです。
+CIと手元の手順では、API・scraperの単体テストとPostgreSQL 17の統合テストに同じテストモジュールを使います。
+手元の手順では、環境ファイルから設定を読み込まないように、CIの `uv run --locked` に `--no-env-file` を加えます。
 CIのDB統合テストはGitHub Actions内の一時的なPostgreSQL 17を使い、開発DBやSupabaseには接続しません。
 通常CIでは実データスナップショット検証1件をskipします。
 確認結果は成功とskipを分けて記録し、CI全体の成功だけで製品テストを実行済みとは判断しません。
@@ -332,7 +333,9 @@ pw_integration integration_tests.run
 確認後は、成功・失敗にかかわらずテストデータを外部キーに沿った順序で削除します。
 
 新規保存時の分類テストでも、CLI自身のcommit・rollbackを実際のDBへ反映します。
-原本と分類結果の同時保存、重複skipによる既存行の保持、未投入・不整合の拒否、分類結果の1,000組分割と途中失敗時の全体rollbackを別接続から確認します。
+原本と分類結果を一緒に保存し、重複した記事は既存の行を保つことを別の接続から確認します。
+新規記事の分類に必要な定義がない場合や、定義が一致しない場合は保存を拒否することも確認します。
+分類結果を1,000組ずつ登録し、途中で失敗した場合は先に保存した分まで取り消すことを確認します。
 ルール取得は新規行がある保存呼出しで2 SELECT、全件skipでは0回であることも確認します。
 
 再分類テストでは、CLIの全件置換・再実行、原本全列と定義の保持、0件でも行うルール検証を別接続から確認します。
@@ -1376,9 +1379,10 @@ PYTHONPATH=src uv run --locked --no-env-file python -m press_watch_api.commands.
 [定期取得の単体テスト](../apps/api/tests/test_run_fetch_job.py)では、[ロック保持処理](../apps/api/src/press_watch_api/commands/_job_lock.py)のDB接続と通信路を模擬する。
 接続主体が異なる場合にロックを取らないこと、取得SQLの引数が旧版の固定値 `0x5052455353574154` と一致すること、同じ接続での死活確認、競合・失敗の通知と終了時の解放を確認する。
 OS共通の `SupervisorContractTest` では、通常取得とDB診断の両方でロック保持プロセスの起動引数全体を照合する。
-[監督処理](../apps/api/src/press_watch_api/commands/_job_supervisor.py)が取得とロック解放の成否を反映し、[定期取得管理コマンド](../apps/api/src/press_watch_api/commands/run_fetch_job.py)の `supervise()` が解放処理後に一度だけ結果を報告して終了コードを返すことを確認する。
-通常の `main()` では監督成功後、一時CAの後始末が完了するまで終了報告が出ないことを確認する。
-後始末の成功時は成功報告1件と終了コード0、失敗時は失敗報告1件と終了コード1を確認する。
+[プロセス管理処理](../apps/api/src/press_watch_api/commands/_job_supervisor.py) の `supervise_processes()` は、取得とロック解放の成否を反映した終了理由と終了コードを返す。
+[定期取得管理コマンド](../apps/api/src/press_watch_api/commands/run_fetch_job.py) の `supervise()` を直接呼ぶ場合は、解放処理の後に一度だけ結果を報告し、終了コードを返すことを確認する。
+通常の `main()` では、`supervise_processes()` が成功を返しても、一時CA証明書の後始末が終わるまで報告しないことを確認する。
+後始末に成功した場合は成功報告1件と終了コード0、失敗した場合は失敗報告1件と終了コード1を確認する。
 ロック保持プロセスを模擬し、競合見送り、時間切れ、応答停止、SIGTERM時の終了順序、出力詰まりも確認する。
 実際のPostgreSQL advisory lock、TLS handshake、保存ロールの実効権限、RailwayのSIGTERM・Cronは別の統合・実環境確認が必要となる。
 APIでは、CA証明書を省略できること、空の値を拒否すること、処理後に元の設定へ戻ることを確認する。
@@ -1405,8 +1409,12 @@ TLS・ロック・最小保存権限・期限のローカル統合検証は、�
 テスト用証明書・鍵とパスワードを生成し、実環境の接続情報を使わず、終了時にコンテナと一時ファイルを削除する。
 取得ジョブに `--from-file` でテスト用のHTMLを渡し、記事を保存できることと、再実行しても重複しないことを確認する。
 UPDATE・DELETE・TRUNCATE・schema CREATEの拒否、パスワード期限切れと復帰も確認する。
-保存CLIのcommit直前・直後でSIGTERMを受けた場合のDB状態、既存原本・所属の保持、重複再実行も照合する。
-新実行の競合見送り後に旧実行を中断する順序を合成し、見送り3・中断143を通常成功へ数えないことを確認する。
+[保存中の中断テスト](../apps/api/integration_tests/run_fetch_job_tls.py) では、先に起動したジョブをコミットの直前または直後で待機させる。
+後から起動したDB接続確認用のジョブがロック競合で処理を見送り、終了コード3を返すことを確認する。
+次に、先に起動したジョブにSIGTERMを送り、終了コード143で中断することを確認する。
+どちらも正常終了には数えない。
+中断前にコミットした場合だけ新規記事が残り、既存の原本と所属はどちらの場合も保たれることを確認する。
+同じ入力で再実行を繰り返しても、対象のURLが1件だけ保存されていることを確認する。
 検証runnerは親の`PG*`を最初の接続から除去し、Docker Desktopの既知Unix socket（Linuxでは`/var/run/docker.sock`）と固定CLI・一時設定ディレクトリだけを使う。
 対応するsocketがなければ起動前に止まり、親のremote contextへフォールバックしない。
 DB schemaはモデルから作成するため、migrationの検証は既存のPostgreSQL integrationで別に行う。

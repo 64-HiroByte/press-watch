@@ -18,6 +18,7 @@ from api_test_constants import (
     ENV_PRESS_RELEASE_URL_1 as SOURCE_URL_1,
     ENV_PRESS_RELEASE_URL_2 as SOURCE_URL_2,
     ENV_PRESS_RELEASE_URL_3 as SOURCE_URL_3,
+    SYNTHETIC_RELEASE_URL_PREFIX,
 )
 
 
@@ -288,7 +289,7 @@ class PressReleaseSaveServiceTest(unittest.TestCase):
         releases = [
             _scraped_release(
                 title=f"報道発表{index}",
-                url=f"https://example.test/press/{index}",
+                url=f"{SYNTHETIC_RELEASE_URL_PREFIX}{index}",
             )
             for index in range(1_001)
         ]
@@ -421,9 +422,18 @@ class PressReleaseClassificationSaveTest(unittest.TestCase):
         session = Mock(spec=Session)
         session.scalars.return_value = (_saved_press_release(SOURCE_URL_1),)
         with (
-            patch("press_watch_api.repositories.fixed_category.list_fixed_categories", return_value=()),
-            patch("press_watch_api.repositories.fixed_category.list_fixed_category_keywords", return_value=()),
-            self.assertRaisesRegex(classification.FixedCategoryClassificationError, "fixed category definitions are not ready"),
+            patch(
+                "press_watch_api.repositories.fixed_category.list_fixed_categories",
+                return_value=(),
+            ),
+            patch(
+                "press_watch_api.repositories.fixed_category.list_fixed_category_keywords",
+                return_value=(),
+            ),
+            self.assertRaisesRegex(
+                classification.FixedCategoryClassificationError,
+                "fixed category definitions are not ready",
+            ),
         ):
             save_press_releases(session, [_scraped_release(url=SOURCE_URL_1)])
         session.commit.assert_not_called()
@@ -457,7 +467,10 @@ class PressReleaseClassificationSaveTest(unittest.TestCase):
 
     def test_loads_rules_once_when_first_new_row_is_in_second_batch(self) -> None:
         session = Mock(spec=Session)
-        releases = [_scraped_release(url=f"https://example.test/{i}", title="大気") for i in range(2_001)]
+        releases = [
+            _scraped_release(url=f"https://example.test/{i}", title="大気")
+            for i in range(2_001)
+        ]
         session.scalars.side_effect = (
             (),
             (_saved_press_release(releases[1_000].url, title="大気", release_id=1009),),
@@ -468,7 +481,11 @@ class PressReleaseClassificationSaveTest(unittest.TestCase):
             self.assertEqual(session.scalars.call_count, 2)
             return ((51, "大気"),)
 
-        with patch.object(classification, "load_fixed_category_rules", side_effect=load_rules) as load:
+        with patch.object(
+            classification,
+            "load_fixed_category_rules",
+            side_effect=load_rules,
+        ) as load:
             result = save_press_releases(session, releases)
         load.assert_called_once_with(session)
         self.assertEqual(session.execute.call_count, 2)
@@ -491,7 +508,10 @@ class PressReleaseClassificationSaveTest(unittest.TestCase):
         saved = _saved_press_release(SOURCE_URL_1, title="お知らせ ＡＢＣ")
         session.scalars.return_value = (saved,)
         with patch.object(classification, "load_fixed_category_rules", return_value=((51, "大気"),)):
-            save_press_releases(session, [_scraped_release(title=saved.title, source_categories=("大気",))])
+            save_press_releases(
+                session,
+                [_scraped_release(title=saved.title, source_categories=("大気",))],
+            )
         session.execute.assert_not_called()
         self.assertEqual(saved.title, "お知らせ ＡＢＣ")
 

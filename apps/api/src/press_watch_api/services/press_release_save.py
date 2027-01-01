@@ -96,9 +96,8 @@ def save_press_releases(
 ) -> PressReleaseSaveResult:
     """scraper取得結果の原本と、新規行の固定カテゴリ分類を同じSessionへ保存
 
-    repository と同じく commit / rollback は呼び出さず、
-    呼び出し元のトランザクションに参加する。
-    分類ルールの検証は新規INSERT後に行うため、失敗時は呼び出し元で全体をrollbackする。
+    コミットとロールバックは呼び出し元が行う。
+    新規記事を挿入してから分類ルールを検証するため、失敗時は記事の挿入も含めて取り消す必要がある。
 
     Args:
         session: 保存に使うSQLAlchemyセッション
@@ -106,10 +105,11 @@ def save_press_releases(
         fetched_at: 環境省ページからデータを取得した日時
 
     Returns:
-        保存済みモデルと保存件数、重複skip件数を含む保存結果
+        保存した記事のモデルと保存件数、重複で保存を見送った件数を含む保存結果
 
     Raises:
-        classification.FixedCategoryClassificationError: 新規行があり、分類ルールを利用できない場合
+        classification.FixedCategoryClassificationError:
+            新規記事があり、分類ルールを利用できない場合
     """
 
     create_dtos = to_press_release_creates(
@@ -141,7 +141,7 @@ def save_press_releases(
         )
         if not saved_batch:
             continue
-        # 全件skipではルールを要求せず、新規が返った最初のバッチだけで取得する。
+        # 全件が重複なら分類は不要なので、最初に新規記事を保存した時点で一度だけルールを取得する。
         if rules is None:
             rules = classification.load_fixed_category_rules(session)
         classification_values = [

@@ -37,13 +37,12 @@ from cli_test_support import (
 )
 
 
-
 def _rate_limited_html_fetcher(
     html_by_url: dict[str, str],
 ) -> Callable[..., str]:
     """要求間隔の待機を再現し、用意したHTMLを返す取得関数を生成
 
-    HTTP要求は行わず、CLIから渡されたrate limiterの待機だけを実行
+    HTTP要求を送らずに、CLIから渡されたオブジェクトの待機処理だけを実行
 
     Args:
         html_by_url: 取得URLごとに返すHTMLの辞書
@@ -85,7 +84,7 @@ class ScraperOutputCliTest(unittest.TestCase):
             )
 
             saved_json = output_path.read_text(
-                encoding=cli.JSON_OUTPUT_ENCODING,
+                encoding='utf-8',
             )
 
         self.assertEqual(exit_code, 0)
@@ -116,7 +115,7 @@ class ScraperOutputCliTest(unittest.TestCase):
             stderr,
         )
         self.assertIn(
-            f'waiting {cli.REQUEST_INTERVAL_SECONDS:g}s before request 2',
+            'waiting 3s before request 2',
             stderr,
         )
         self.assertIn(
@@ -128,8 +127,7 @@ class ScraperOutputCliTest(unittest.TestCase):
             stderr,
         )
         self.assertIn(
-            f'request 3 started at '
-            f'+{cli.REQUEST_INTERVAL_SECONDS * 2:.3f}s',
+            'request 3 started at +6.000s',
             stderr,
         )
 
@@ -155,7 +153,7 @@ class ScraperOutputCliTest(unittest.TestCase):
                 )
 
             saved_payload = json.loads(
-                output_path.read_text(encoding=cli.JSON_OUTPUT_ENCODING)
+                output_path.read_text(encoding='utf-8')
             )
 
         self.assertEqual(exit_code, 0)
@@ -166,7 +164,7 @@ class ScraperOutputCliTest(unittest.TestCase):
             stderr,
         )
         self.assertIn(
-            f'waiting {cli.REQUEST_INTERVAL_SECONDS:g}s before request 2',
+            'waiting 3s before request 2',
             stderr,
         )
         self.assertIn(
@@ -174,11 +172,10 @@ class ScraperOutputCliTest(unittest.TestCase):
             stderr,
         )
 
-    # 実行時エラーでは、stderr、終了コード、途中JSONを出さないことを確認する。
     def test_main_outputs_runtime_error_to_stderr_on_fetch_error(
         self,
     ) -> None:
-        """HTMLの取得に失敗した場合、例外本文を伏せて通信エラーを報告し、終了コード1を返すこと"""
+        """HTML取得失敗時は標準出力を空にし、例外本文を伏せて通信エラーを報告して1を返すこと"""
 
         # URL取得だけを失敗させ、CLIの失敗時出力を確認する。
         with patch.object(_env_press_http, FETCH_PRESS_PAGE_HTML_ATTR) as mock_fetch:
@@ -208,7 +205,10 @@ class ScraperOutputCliTest(unittest.TestCase):
             )
         for error, expected in (
             (HTTPError(EXAMPLE_INDEX_URL, 503, FETCH_ERROR_REASON, {}, None), 'status=503'),
-            (HTTPError(EXAMPLE_INDEX_URL, 99, FETCH_ERROR_REASON, {}, None), 'HTTP request failed'),
+            (
+                HTTPError(EXAMPLE_INDEX_URL, 99, FETCH_ERROR_REASON, {}, None),
+                'HTTP request failed',
+            ),
             (HTTPError(EXAMPLE_INDEX_URL, 302, redirect.exception.msg, {}, None), 'status=302'),
             (redirect.exception, 'redirect target rejected validation=cross_origin'),
         ):
@@ -278,7 +278,10 @@ class ScraperOutputCliTest(unittest.TestCase):
         self.assertEqual((code, stdout), (1, ''))
         self.assertEqual(len(stderr.splitlines()), 1)
         self.assertIn('exception=InvalidArchiveMonthUrlError', stderr)
-        self.assertIn('reason=invalid archive month URL validation=credentials_not_allowed', stderr)
+        self.assertIn(
+            'reason=invalid archive month URL validation=credentials_not_allowed',
+            stderr
+        )
         for private in (EXAMPLE_INDEX_URL, href, 'dummy-private', '1件目の発表'):
             self.assertNotIn(private, stderr)
 
@@ -310,7 +313,7 @@ class ScraperOutputCliTest(unittest.TestCase):
             output_path = Path(temp_dir) / 'snapshot.json'
             output_path.write_text(
                 EXISTING_OUTPUT_JSON,
-                encoding=cli.JSON_OUTPUT_ENCODING,
+                encoding='utf-8',
             )
 
             with patch.object(_env_press_http, FETCH_PRESS_PAGE_HTML_ATTR) as mock_fetch:
@@ -322,7 +325,7 @@ class ScraperOutputCliTest(unittest.TestCase):
                 )
 
             saved_json = output_path.read_text(
-                encoding=cli.JSON_OUTPUT_ENCODING,
+                encoding='utf-8',
             )
 
         self.assertEqual(exit_code, 1)
@@ -454,7 +457,11 @@ class ScraperOutputCliTest(unittest.TestCase):
         with (
             patch.object(cli.sys, 'stdout', stdout),
             redirect_stderr(stderr),
-            patch.object(_env_press_http, FETCH_PRESS_PAGE_HTML_ATTR, return_value=_press_index_html()),
+            patch.object(
+                _env_press_http,
+                FETCH_PRESS_PAGE_HTML_ATTR,
+                return_value=_press_index_html(),
+            ),
             patch.object(cli.sys, 'argv', _cli_argv(*_url_args())),
         ):
             code = cli.main()
@@ -493,7 +500,7 @@ class ScraperOutputCliTest(unittest.TestCase):
                 exit_code = cli.main()
 
             saved_payload = json.loads(
-                output_path.read_text(encoding=cli.JSON_OUTPUT_ENCODING)
+                output_path.read_text(encoding='utf-8')
             )
 
         self.assertEqual(exit_code, 1)
@@ -546,7 +553,6 @@ class CliProcessOutputTest(unittest.TestCase):
         self.assertIn('error: invalid arguments. See --help.', stderr.getvalue())
         self.assertNotIn('dummy-private-input', stderr.getvalue())
 
-
     @unittest.skipUnless(sys.platform == 'linux', '/dev/stderrへの出力はLinuxで検証')
     def test_stdout_suppressed_result_can_use_dev_stderr(self) -> None:
         """標準出力を無効にしても、--output /dev/stderrで結果のJSONを出力できること"""
@@ -570,8 +576,11 @@ class CliProcessOutputTest(unittest.TestCase):
         package = Path(cli.__file__).resolve().parents[2]
         fixtures = package / 'tests/fixtures'
         result = subprocess.run(
-            [sys.executable, '-B', str(Path(__file__).with_name('scraper_cli_subprocess_support.py')),
-             '--from-file', str(fixtures / 'env_press_index_sample.html')],
+            [
+                sys.executable, '-B',
+                str(Path(__file__).with_name('scraper_cli_subprocess_support.py')),
+                '--from-file', str(fixtures / 'env_press_index_sample.html'),
+            ],
             env={'PYTHONPATH': str(package / 'src')},
             capture_output=True, timeout=10,
         )

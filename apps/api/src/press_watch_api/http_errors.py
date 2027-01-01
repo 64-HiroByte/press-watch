@@ -1,7 +1,7 @@
 import sys
 from typing import Literal
 
-from fastapi import Request
+from fastapi import Request, status
 from fastapi.responses import JSONResponse
 from sqlalchemy.exc import DBAPIError, TimeoutError as SQLAlchemyTimeoutError
 
@@ -26,7 +26,7 @@ def database_error_responses() -> dict[int, dict[str, object]]:
     """
 
     return {
-        500: {
+        status.HTTP_500_INTERNAL_SERVER_ERROR: {
             "model": ErrorResponse,
             "description": (
                 "503の条件に該当しないDB設定・初期化・処理・Session終了の失敗は"
@@ -41,7 +41,7 @@ def database_error_responses() -> dict[int, dict[str, object]]:
                 },
             },
         },
-        503: {
+        status.HTTP_503_SERVICE_UNAVAILABLE: {
             "model": ErrorResponse,
             "description": (
                 "SQLAlchemyのTimeoutError、または"
@@ -73,11 +73,19 @@ def write_database_diagnostic(
 
 
 def _database_error_status(exc: Exception) -> int:
+    """DBのタイムアウトと接続の無効化を他の失敗と区別
+
+    Args:
+        exc: DBエラー処理に渡された例外
+
+    Returns:
+        SQLAlchemyのTimeoutErrorまたは接続が無効になったDBAPIErrorなら503、それ以外は500
+    """
     if isinstance(exc, SQLAlchemyTimeoutError) or (
         isinstance(exc, DBAPIError) and exc.connection_invalidated
     ):
-        return 503
-    return 500
+        return status.HTTP_503_SERVICE_UNAVAILABLE
+    return status.HTTP_500_INTERNAL_SERVER_ERROR
 
 
 async def database_error_handler(
@@ -88,7 +96,9 @@ async def database_error_handler(
 
     status_code = _database_error_status(exc)
     message = (
-        "Service unavailable" if status_code == 503 else "Internal server error"
+        "Service unavailable"
+        if status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+        else "Internal server error"
     )
     if isinstance(exc, DatabaseLifecycleError):
         if exc.operation == "initialization":

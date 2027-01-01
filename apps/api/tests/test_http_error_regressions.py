@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 from api_test_constants import (
     EXPECTED_MAX_FIXED_CATEGORY_COUNT,
     EXPECTED_MAX_FIXED_CATEGORY_LENGTH,
+    SYNTHETIC_RELEASE_URL_1,
 )
 from press_watch_api.main import app
 from press_watch_api.models.fixed_category import FixedCategory
@@ -121,7 +122,7 @@ class HttpErrorRegressionTest(unittest.TestCase):
         return payload
 
     def _assert_session_closed(self) -> None:
-        """Mock Sessionへのcloseの1回呼出しとcommit・rollback未呼出しを確認"""
+        """模擬セッションのcloseを一度だけ呼び、commitとrollbackは呼ばないことを確認"""
 
         self.assertTrue(
             self.session.close.call_count == 1
@@ -140,11 +141,11 @@ class HttpErrorRegressionTest(unittest.TestCase):
         runtime_error = RuntimeError(INTERNAL_MARKER)
         invalid_release = PressRelease(
             id=1, title=[INTERNAL_MARKER],
-            source_url="https://example.test/press/1",
+            source_url=SYNTHETIC_RELEASE_URL_1,
             published_at=date(2026, 8, 31), source_categories=None,
         )
         valid_release = PressRelease(
-            id=1, title="合成記事", source_url="https://example.test/press/1",
+            id=1, title="合成記事", source_url=SYNTHETIC_RELEASE_URL_1,
             published_at=date(2026, 8, 31), source_categories=None,
         )
         invalid_category = FixedCategory(
@@ -266,7 +267,7 @@ class HttpErrorRegressionTest(unittest.TestCase):
                     self._assert_session_closed()
 
     def test_publication_validation_survives_close_failure(self) -> None:
-        """実dependencyのclose失敗でも日付形式・実在日・逆順の422を保持"""
+        """セッションを閉じる際に失敗しても、不正な日付や逆順の期間に対する422応答を保つこと"""
 
         cases = (
             ({"published_from": "2026-1-02"}, "published_from"),

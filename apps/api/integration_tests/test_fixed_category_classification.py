@@ -9,7 +9,10 @@ from sqlalchemy.orm import Session
 
 from integration_tests.database import prepare_test_database
 from integration_tests.sql_statement_counter import count_save_sql_statements
-from press_watch_api.commands._scraper_cli import CollectedPressReleases, ScraperCliRelease
+from press_watch_api.commands._scraper_cli import (
+    CollectedPressReleases,
+    ScraperCliRelease,
+)
 from press_watch_api.commands.fetch_and_save_env_press import main
 from press_watch_api.models.fixed_category import (
     FixedCategory,
@@ -21,7 +24,10 @@ from press_watch_api.repositories.press_release import create_press_release
 from press_watch_api.services import fixed_category_classification as classification
 from press_watch_api.services.fixed_category_csv import load_fixed_category_seed
 from press_watch_api.services.fixed_category_seed import seed_fixed_categories
-from press_watch_api.services.press_release_save import save_press_releases, to_press_release_create
+from press_watch_api.services.press_release_save import (
+    save_press_releases,
+    to_press_release_create,
+)
 
 
 _DATA_MODELS = (PressReleaseFixedCategory, FixedCategoryKeyword, FixedCategory, PressRelease)
@@ -29,7 +35,7 @@ _FETCHED_AT = datetime(2026, 9, 25, 1, 0, tzinfo=UTC)
 
 
 class FixedCategoryClassificationIntegrationTest(unittest.TestCase):
-    """CLIのcommit・rollbackを専用DBへ反映し、別接続から保存結果を確認"""
+    """専用DBでCLIがコミットまたはロールバックした結果を別の接続から確認"""
 
     @classmethod
     def setUpClass(cls) -> None:
@@ -52,7 +58,12 @@ class FixedCategoryClassificationIntegrationTest(unittest.TestCase):
         with Session(self.engine) as session:
             # CSV行番号・表示順と異なる実IDを分類結果へ使うことを確認する。
             session.add_all([
-                FixedCategory(id=(index + 1) * 101, slug=item.slug, name=item.name, display_order=item.display_order)
+                FixedCategory(
+                    id=(index + 1) * 101,
+                    slug=item.slug,
+                    name=item.name,
+                    display_order=item.display_order,
+                )
                 for index, item in enumerate(self.data.categories)
             ])
             session.flush()
@@ -96,7 +107,12 @@ class FixedCategoryClassificationIntegrationTest(unittest.TestCase):
                 _release(0, "既存の原本"), fetched_at=_FETCHED_AT,
             ))
             if category_id is not None:
-                session.add(PressReleaseFixedCategory(press_release_id=saved.id, fixed_category_id=category_id))
+                session.add(
+                    PressReleaseFixedCategory(
+                        press_release_id=saved.id,
+                        fixed_category_id=category_id,
+                    )
+                )
             session.commit()
 
     def test_output_failure_after_commit_leaves_saved_rows(self) -> None:
@@ -122,7 +138,9 @@ class FixedCategoryClassificationIntegrationTest(unittest.TestCase):
         self.assertEqual(json.loads(stdout)["skipped_count"], 1)
         self.assertEqual(self._snapshot(), snapshot)
 
-    def test_commits_only_new_classifications_and_preserves_original_values_and_duplicates(self) -> None:
+    def test_commits_only_new_classifications_and_preserves_original_values_and_duplicates(
+        self,
+    ) -> None:
         ids = self._seed()
         self._create_existing(ids["other"])
         before = self._snapshot()
@@ -136,16 +154,23 @@ class FixedCategoryClassificationIntegrationTest(unittest.TestCase):
         with Session(self.engine) as session:
             result = save_press_releases(session, releases, fetched_at=_FETCHED_AT)
             self.assertEqual((result.saved_count, result.skipped_count), (3, 2))
-            self.assertEqual([item.source_url for item in result.saved_press_releases], [releases[i].url for i in (0, 3, 4)])
+            self.assertEqual(
+                [item.source_url for item in result.saved_press_releases],
+                [releases[i].url for i in (0, 3, 4)],
+            )
             session.commit()
 
         after = self._snapshot()
         self.assertIn(before["press_releases"][0], after["press_releases"])
-        self.assertIn(before["press_release_fixed_categories"][0], after["press_release_fixed_categories"])
+        self.assertIn(
+            before["press_release_fixed_categories"][0],
+            after["press_release_fixed_categories"],
+        )
         with Session(self.engine) as verification:
             rows = {item.source_url: item for item in verification.scalars(select(PressRelease))}
             pairs = set(verification.execute(select(
-                PressReleaseFixedCategory.press_release_id, PressReleaseFixedCategory.fixed_category_id,
+                PressReleaseFixedCategory.press_release_id,
+                PressReleaseFixedCategory.fixed_category_id,
             )).tuples())
             self.assertEqual(pairs, {
                 (rows[releases[0].url].id, ids["air"]),
@@ -155,12 +180,24 @@ class FixedCategoryClassificationIntegrationTest(unittest.TestCase):
             })
             for release in (releases[0], releases[3], releases[4]):
                 row = rows[release.url]
-                self.assertEqual((row.title, row.source_categories, row.published_at, row.fetched_at), (
-                    release.title, list(release.source_categories) or None, release.published_at, _FETCHED_AT,
-                ))
+                self.assertEqual(
+                    (row.title, row.source_categories, row.published_at, row.fetched_at),
+                    (
+                        release.title,
+                        list(release.source_categories) or None,
+                        release.published_at,
+                        _FETCHED_AT,
+                    ),
+                )
         code, stdout, stderr = self._run_cli(releases)
         self.assertEqual((code, stderr), (0, ""))
-        self.assertEqual((json.loads(stdout)["saved_count"], json.loads(stdout)["skipped_count"]), (0, 5))
+        self.assertEqual(
+            (
+                json.loads(stdout)["saved_count"],
+                json.loads(stdout)["skipped_count"],
+            ),
+            (0, 5),
+        )
         self.assertEqual(self._snapshot(), after)
 
     def test_empty_and_all_skipped_succeed_without_seed(self) -> None:
@@ -186,7 +223,11 @@ class FixedCategoryClassificationIntegrationTest(unittest.TestCase):
         ids = self._seed()
         self._create_existing(ids["other"])
         with self.engine.begin() as connection:
-            connection.execute(update(FixedCategory).where(FixedCategory.id == ids["air"]).values(name="不一致の表示名"))
+            connection.execute(
+                update(FixedCategory)
+                .where(FixedCategory.id == ids["air"])
+                .values(name="不一致の表示名")
+            )
         before = self._snapshot()
         code, stdout, stderr = self._run_cli((_release(0, "大気"), _release(1, "大気")))
         self.assertEqual((code, stdout), (1, ""))
@@ -200,7 +241,8 @@ class FixedCategoryClassificationIntegrationTest(unittest.TestCase):
         ids = self._seed()
         with self.engine.begin() as connection:
             connection.execute(delete(FixedCategoryKeyword).where(
-                FixedCategoryKeyword.fixed_category_id == ids["air"], FixedCategoryKeyword.keyword == "大気",
+                FixedCategoryKeyword.fixed_category_id == ids["air"],
+                FixedCategoryKeyword.keyword == "大気",
             ))
         before = self._snapshot()
         self.assertEqual(self._run_cli((_release(1, "大気"),))[0], 1)
@@ -211,18 +253,43 @@ class FixedCategoryClassificationIntegrationTest(unittest.TestCase):
         releases = tuple(_release(index, "大気") for index in range(1_001))
         with count_save_sql_statements(self.engine) as initial:
             self.assertEqual(self._run_cli(releases)[0], 0)
-        self.assertEqual((initial.select, initial.press_release_insert, initial.classification_insert, initial.insert), (2, 2, 2, 4))
+        self.assertEqual(
+            (
+                initial.select,
+                initial.press_release_insert,
+                initial.classification_insert,
+                initial.insert,
+            ),
+            (2, 2, 2, 4),
+        )
         with count_save_sql_statements(self.engine) as duplicate:
             self.assertEqual(self._run_cli(releases)[0], 0)
-        self.assertEqual((duplicate.select, duplicate.press_release_insert, duplicate.classification_insert, duplicate.insert), (0, 2, 0, 2))
+        self.assertEqual(
+            (
+                duplicate.select,
+                duplicate.press_release_insert,
+                duplicate.classification_insert,
+                duplicate.insert,
+            ),
+            (0, 2, 0, 2),
+        )
 
     def test_classification_rows_split_independently_of_original_batch(self) -> None:
         self._seed()
         with count_save_sql_statements(self.engine) as counts:
-            code, stdout, stderr = self._run_cli(tuple(_release(index, "大気と土壌") for index in range(501)))
+            code, stdout, stderr = self._run_cli(
+                tuple(_release(index, "大気と土壌") for index in range(501))
+            )
         self.assertEqual((code, stderr), (0, ""))
         self.assertEqual(json.loads(stdout)["saved_count"], 501)
-        self.assertEqual((counts.select, counts.press_release_insert, counts.classification_insert), (2, 1, 2))
+        self.assertEqual(
+            (
+                counts.select,
+                counts.press_release_insert,
+                counts.classification_insert,
+            ),
+            (2, 1, 2),
+        )
         self.assertEqual(len(self._snapshot()["press_release_fixed_categories"]), 1_002)
 
     def test_failure_after_first_classification_insert_rolls_back_both_tables(self) -> None:
@@ -237,7 +304,10 @@ class FixedCategoryClassificationIntegrationTest(unittest.TestCase):
             nonlocal insert_count
             compiled = getattr(context, "compiled", None)
             table = getattr(getattr(compiled, "statement", None), "table", None)
-            if statement.lstrip().upper().startswith("INSERT") and getattr(table, "name", None) == "press_release_fixed_categories":
+            if (
+                statement.lstrip().upper().startswith("INSERT")
+                and getattr(table, "name", None) == "press_release_fixed_categories"
+            ):
                 insert_count += 1
                 classification_batch_sizes.append(len(compiled.params) // 2)
                 if insert_count == 2:
@@ -248,7 +318,9 @@ class FixedCategoryClassificationIntegrationTest(unittest.TestCase):
 
         event.listen(self.engine, "before_cursor_execute", fail_second_classification, retval=True)
         try:
-            code, stdout, stderr = self._run_cli(tuple(_release(index + 1, "大気と土壌") for index in range(501)))
+            code, stdout, stderr = self._run_cli(
+                tuple(_release(index + 1, "大気と土壌") for index in range(501))
+            )
         finally:
             event.remove(self.engine, "before_cursor_execute", fail_second_classification)
         self.assertEqual((code, stdout), (1, ""))
@@ -260,7 +332,7 @@ class FixedCategoryClassificationIntegrationTest(unittest.TestCase):
         self.assertEqual(self._snapshot(), before)
 
     def test_second_original_insert_failure_rolls_back_prior_classifications(self) -> None:
-        """後続の原本登録失敗時に先行登録をrollbackし、元の例外の詳細を診断に含めないこと"""
+        """後続の原本登録に失敗した場合、先に登録した原本と分類を取り消し、診断に元の例外の詳細を含めないこと"""
         self._seed()
         before = self._snapshot()
         insert_count = 0
@@ -269,7 +341,10 @@ class FixedCategoryClassificationIntegrationTest(unittest.TestCase):
             nonlocal insert_count
             compiled = getattr(context, "compiled", None)
             table = getattr(getattr(compiled, "statement", None), "table", None)
-            if statement.lstrip().upper().startswith("INSERT") and getattr(table, "name", None) == "press_releases":
+            if (
+                statement.lstrip().upper().startswith("INSERT")
+                and getattr(table, "name", None) == "press_releases"
+            ):
                 insert_count += 1
                 if insert_count == 2:
                     raise RuntimeError("fixed original insert failure")
@@ -277,7 +352,9 @@ class FixedCategoryClassificationIntegrationTest(unittest.TestCase):
         event.listen(self.engine, "before_cursor_execute", fail_second_original)
         try:
             with count_save_sql_statements(self.engine) as counts:
-                code, stdout, stderr = self._run_cli(tuple(_release(index, "大気") for index in range(1_001)))
+                code, stdout, stderr = self._run_cli(
+                    tuple(_release(index, "大気") for index in range(1_001))
+                )
         finally:
             event.remove(self.engine, "before_cursor_execute", fail_second_original)
         self.assertEqual((code, stdout), (1, ""))
@@ -286,8 +363,10 @@ class FixedCategoryClassificationIntegrationTest(unittest.TestCase):
         self.assertEqual((insert_count, counts.classification_insert), (2, 1))
         self.assertEqual(self._snapshot(), before)
 
-    def test_classifier_failure_in_later_batch_rolls_back_prior_originals_and_results(self) -> None:
-        """後続バッチの分類失敗時に先行登録をrollbackし、元の例外の詳細を診断に含めないこと"""
+    def test_classifier_failure_in_later_batch_rolls_back_prior_originals_and_results(
+        self,
+    ) -> None:
+        """後続のバッチで分類に失敗した場合、先に登録した分を取り消し、診断に元の例外の詳細を含めないこと"""
         self._seed()
         before = self._snapshot()
         original_classifier = classification.classify_title
@@ -297,7 +376,9 @@ class FixedCategoryClassificationIntegrationTest(unittest.TestCase):
                 raise RuntimeError("fixed classifier failure")
             return original_classifier(title, rules)
 
-        releases = tuple(_release(index, "大気") for index in range(1_000)) + (_release(1_000, "後半で失敗"),)
+        releases = tuple(
+            _release(index, "大気") for index in range(1_000)
+        ) + (_release(1_000, "後半で失敗"),)
         with patch.object(classification, "classify_title", side_effect=fail_later_title):
             code, stdout, stderr = self._run_cli(releases)
         self.assertEqual((code, stdout), (1, ""))
@@ -306,7 +387,9 @@ class FixedCategoryClassificationIntegrationTest(unittest.TestCase):
         self.assertEqual(self._snapshot(), before)
 
 
-def _release(index: int, title: str, *, source_categories: tuple[str, ...] = ()) -> ScraperCliRelease:
+def _release(
+    index: int, title: str, *, source_categories: tuple[str, ...] = ()
+) -> ScraperCliRelease:
     return ScraperCliRelease(
         title=title, published_at=date(2026, 9, 25),
         url=f"https://example.test/classification/{index}", source_categories=source_categories,

@@ -38,6 +38,15 @@ REQUEST_INTERVAL_SECONDS = 3.0
 UNSAFE_REDIRECT_REASON = 'redirect target rejected'
 MAX_ROBOTS_BODY_BYTES = 512 * 1024
 
+ROBOTS_DISALLOWED = 'robots check failed: disallowed'
+ROBOTS_REDIRECT_REJECTED = 'robots check failed: redirect rejected'
+ROBOTS_HTTP_ERROR = 'robots check failed: HTTP error'
+ROBOTS_FETCH_FAILED = 'robots check failed: fetch failed'
+ROBOTS_INVALID_RESPONSE = 'robots check failed: invalid response'
+ROBOTS_UNEXPECTED_RESPONSE = 'robots check failed: unexpected response'
+ROBOTS_INCOMPLETE_BODY = 'robots check failed: incomplete body'
+ROBOTS_BODY_TOO_LARGE = 'robots check failed: body too large'
+
 
 class _RequestRateLimiter:
     """HTTP要求の開始間隔と実行内のrobots解析結果を共有する内部制御"""
@@ -121,14 +130,14 @@ class _RequestRateLimiter:
 
 
 class _RateLimitedHTTPHandler(HTTPHandler):
-    """HTTP送信直前に共有rate limiterを通すhandler"""
+    """HTTP要求を送る前に、他の要求と共通の最小間隔を確保するハンドラー"""
 
     def __init__(
         self,
         rate_limiter: _RequestRateLimiter,
         before_request: Callable[[Request], None] | None = None,
     ) -> None:
-        """送信前確認と要求間隔制御を保持
+        """送信前の確認に使う関数と要求の間隔を管理するオブジェクトを保持
 
         Args:
             rate_limiter: 同じ実行内の要求間隔制御
@@ -155,14 +164,14 @@ class _RateLimitedHTTPHandler(HTTPHandler):
 
 
 class _RateLimitedHTTPSHandler(HTTPSHandler):
-    """HTTPS送信直前に共有rate limiterを通すhandler"""
+    """HTTPS要求を送る前に、他の要求と共通の最小間隔を確保するハンドラー"""
 
     def __init__(
         self,
         rate_limiter: _RequestRateLimiter,
         before_request: Callable[[Request], None] | None = None,
     ) -> None:
-        """送信前確認と要求間隔制御を保持
+        """送信前の確認に使う関数と要求の間隔を管理するオブジェクトを保持
 
         Args:
             rate_limiter: 同じ実行内の要求間隔制御
@@ -213,7 +222,7 @@ class SnapshotResponseError(ValueError):
 
 
 class _SameOriginRedirectHandler(HTTPRedirectHandler):
-    """同一オリジンのHTTPリダイレクトだけを許可するhandler"""
+    """同一オリジンへのリダイレクトだけを許可するハンドラー"""
 
     def redirect_request(
         self,
@@ -376,7 +385,7 @@ def fetch_press_page_html(
     rate_limiter = rate_limiter or _RequestRateLimiter()
 
     def check(request: Request) -> None:
-        """初回およびredirect先の許可を送信前に確認
+        """最初の取得先とリダイレクト先のそれぞれに要求を送ってよいかを送信前に確認
 
         Args:
             request: 実際の送信対象
@@ -507,7 +516,7 @@ class _RejectSnapshotRedirectHandler(HTTPRedirectHandler):
 
 
 class _RejectRobotsRedirectHandler(HTTPRedirectHandler):
-    """robots取得時のredirectを送信前に拒否するhandler"""
+    """robots.txtの取得時に転送先へ要求を送る前にリダイレクトを拒否"""
 
     def redirect_request(
         self,
@@ -518,7 +527,7 @@ class _RejectRobotsRedirectHandler(HTTPRedirectHandler):
         headers: Any,
         newurl: str,
     ) -> NoReturn:
-        """転送元応答を閉じて確認不能を通知
+        """転送元の応答を閉じ、例外で転送の拒否を通知
 
         Args:
             req: 転送元の要求
@@ -529,11 +538,11 @@ class _RejectRobotsRedirectHandler(HTTPRedirectHandler):
             newurl: 転送先
 
         Raises:
-            RobotsCheckError: robotsのredirectを受け取った場合
+            RobotsCheckError: robots.txtの転送を指示する応答を受け取った場合
         """
         if fp is not None:
             fp.close()
-        raise RobotsCheckError('robots check failed: redirect rejected')
+        raise RobotsCheckError(ROBOTS_REDIRECT_REJECTED)
 
 
 def _check_robots(
@@ -586,7 +595,7 @@ def _check_robots(
                     or media_type != 'text/plain'
                     or (strict and 'Content-Range' in response.headers)
                 ):
-                    raise RobotsCheckError('robots check failed: unexpected response')
+                    raise RobotsCheckError(ROBOTS_UNEXPECTED_RESPONSE)
                 content_length = (
                     _snapshot_content_length(response.headers) if strict
                     else response.headers.get('Content-Length')
@@ -594,38 +603,38 @@ def _check_robots(
                 try:
                     body = response.read(MAX_ROBOTS_BODY_BYTES + 1)
                 except http.client.IncompleteRead as exc:
-                    raise RobotsCheckError('robots check failed: incomplete body') from exc
+                    raise RobotsCheckError(ROBOTS_INCOMPLETE_BODY) from exc
                 if len(body) > MAX_ROBOTS_BODY_BYTES:
-                    raise RobotsCheckError('robots check failed: body too large')
+                    raise RobotsCheckError(ROBOTS_BODY_TOO_LARGE)
                 # 終端前の切断も空本文になり得るため、全月保存では明示された0バイトだけを許す。
                 if strict and not body and content_length is None:
-                    raise RobotsCheckError('robots check failed: incomplete body')
+                    raise RobotsCheckError(ROBOTS_INCOMPLETE_BODY)
                 if content_length is not None:
                     try:
                         expected_length = int(content_length)
                     except ValueError as exc:
-                        raise RobotsCheckError('robots check failed: invalid response') from exc
+                        raise RobotsCheckError(ROBOTS_INVALID_RESPONSE) from exc
                     if expected_length != len(body):
-                        raise RobotsCheckError('robots check failed: incomplete body')
+                        raise RobotsCheckError(ROBOTS_INCOMPLETE_BODY)
                 try:
                     parser = parse_robots(body, reject_intervals=strict)
                 except RobotsCheckError as exc:
-                    raise RobotsCheckError('robots check failed: invalid response') from exc
+                    raise RobotsCheckError(ROBOTS_INVALID_RESPONSE) from exc
         except RobotsCheckError:
             raise
         except SnapshotResponseError as exc:
-            raise RobotsCheckError('robots check failed: invalid response') from exc
+            raise RobotsCheckError(ROBOTS_INVALID_RESPONSE) from exc
         except HTTPError as exc:
             exc.close()
-            raise RobotsCheckError('robots check failed: HTTP error') from exc
+            raise RobotsCheckError(ROBOTS_HTTP_ERROR) from exc
         except Exception as exc:
-            raise RobotsCheckError('robots check failed: fetch failed') from exc
+            raise RobotsCheckError(ROBOTS_FETCH_FAILED) from exc
         rate_limiter._robots_cache[cache_key] = parser
     if not rate_limiter._robots_cache[cache_key].can_fetch(
         USER_AGENT,
         target_url,
     ):
-        raise RobotsCheckError('robots check failed: disallowed')
+        raise RobotsCheckError(ROBOTS_DISALLOWED)
 
 
 def _open_same_origin_url(
@@ -641,12 +650,13 @@ def _open_same_origin_url(
     Args:
         request: 取得対象のHTTP Request
         timeout: HTTPリクエストのタイムアウト秒数
-        rate_limiter: 初回要求とredirect先で共有する要求間隔制御
+        rate_limiter: 最初の要求と転送先への要求で共有する間隔の管理用オブジェクト
         before_request: 各HTTP送信前の許可確認
-        redirect_handler: robots確認や全月保存で転送を拒否するhandler。Noneなら同一オリジンのみ許可
+        redirect_handler: robots.txtの取得や全月保存で転送を拒否するハンドラー。
+            Noneの場合は同一オリジンへの転送だけを許可
 
     Returns:
-        context managerとして利用できるHTTPレスポンス
+        コンテキストマネージャーとして使えるHTTPレスポンス
     """
 
     opener = build_opener(

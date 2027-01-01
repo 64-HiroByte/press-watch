@@ -6,8 +6,6 @@ from urllib.request import Request, build_opener
 
 from press_watch_scraper._env_press_http import (
     InvalidFetchUrlError,
-    UNSAFE_REDIRECT_REASON,
-    USER_AGENT,
     _RateLimitedHTTPHandler,
     _RateLimitedHTTPSHandler,
     _RequestRateLimiter,
@@ -15,10 +13,14 @@ from press_watch_scraper._env_press_http import (
     _open_same_origin_url,
     fetch_press_page_html,
 )
+from scraper_test_constants import (
+    EXAMPLE_INDEX_URL as FETCH_URL,
+    EXAMPLE_REDIRECT_URL,
+    EXPECTED_USER_AGENT,
+)
 
 
 EXPECTED_HTML_TEXT = '環境省'
-FETCH_URL = 'https://example.com/press/index.html'
 TIMEOUT_SECONDS = 3.5
 INVALID_UTF8_BYTES = b'\xff'
 DECODE_REPLACEMENT_CHARACTER = '�'
@@ -26,7 +28,7 @@ FETCH_ERROR_REASON = 'network unavailable'
 
 
 class _FakeClock:
-    """rate limiterテスト用の単調増加時計"""
+    """要求の間隔を検証するための単調増加時計"""
 
     def __init__(self, initial: float = 0.0) -> None:
         self.current = initial
@@ -44,7 +46,7 @@ class _FakeClock:
 
 
 class RequestRateLimiterTest(unittest.TestCase):
-    """HTTP要求開始間隔を制御するrate limiterのテスト"""
+    """HTTP要求の開始間隔を制御する処理のテスト"""
 
     def test_waits_only_remaining_time_between_request_starts(self) -> None:
         """前回開始から既に経過した時間を待機時間から差し引くこと"""
@@ -147,7 +149,7 @@ class RequestRateLimiterTest(unittest.TestCase):
 
 
 class RateLimitedTransportTest(unittest.TestCase):
-    """HTTP transportで共有rate limiterを使うテスト"""
+    """複数のHTTP要求に共通の待機処理を適用するテスト"""
 
     def test_failed_request_start_delays_next_attempt(self) -> None:
         """HTTP失敗後の再試行も前回開始から間隔を空けること"""
@@ -175,11 +177,10 @@ class RateLimitedTransportTest(unittest.TestCase):
         self.assertEqual(fake_clock.slept_seconds, [2.0])
 
     def test_same_origin_redirect_uses_limiter_for_both_requests(self) -> None:
-        """初回要求と同一オリジンredirect先の両方を制御すること"""
+        """初回と同一オリジンへの転送時にそれぞれ待機処理を呼ぶこと"""
 
-        redirected_url = 'https://example.com/press/redirected.html'
         redirect_headers = Message()
-        redirect_headers['Location'] = redirected_url
+        redirect_headers['Location'] = EXAMPLE_REDIRECT_URL
         redirect_response = Mock(
             code=302,
             msg='Found',
@@ -206,11 +207,11 @@ class RateLimitedTransportTest(unittest.TestCase):
         self.assertEqual(rate_limiter.wait.call_args_list, [call(), call()])
         self.assertEqual(
             [opened.args[1].full_url for opened in open_request.call_args_list],
-            [FETCH_URL, redirected_url],
+            [FETCH_URL, EXAMPLE_REDIRECT_URL],
         )
 
     def test_open_uses_same_limiter_for_http_and_https_handlers(self) -> None:
-        """製品のopen経路でHTTPとHTTPSの両handlerを組み込むこと"""
+        """HTTPとHTTPSの両ハンドラーに同じ待機処理用のオブジェクトを渡すこと"""
 
         rate_limiter = Mock(spec=_RequestRateLimiter)
         opener = Mock()
@@ -304,7 +305,7 @@ class EnvPressFetchTest(unittest.TestCase):
 
         self.assertEqual(html, EXPECTED_HTML_TEXT)
         self.assertEqual(request.full_url, FETCH_URL)
-        self.assertEqual(headers['user-agent'], USER_AGENT)
+        self.assertEqual(headers['user-agent'], EXPECTED_USER_AGENT)
         self.assertEqual(
             mock_open_url.call_args.args[1],
             TIMEOUT_SECONDS,
@@ -415,13 +416,13 @@ class EnvPressFetchTest(unittest.TestCase):
             302,
             'Found',
             Message(),
-            'https://example.com/press/redirected.html',
+            EXAMPLE_REDIRECT_URL,
         )
 
         self.assertIsNotNone(redirected)
         self.assertEqual(
             redirected.full_url,
-            'https://example.com/press/redirected.html',
+            EXAMPLE_REDIRECT_URL,
         )
 
     def test_redirect_handler_checks_effective_port(self) -> None:
@@ -446,7 +447,7 @@ class EnvPressFetchTest(unittest.TestCase):
         response = Mock()
         with self.assertRaisesRegex(
             HTTPError,
-            UNSAFE_REDIRECT_REASON,
+            'redirect target rejected',
         ) as raised:
             _SameOriginRedirectHandler().redirect_request(
                 Request(FETCH_URL),

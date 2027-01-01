@@ -35,27 +35,41 @@ def load_fixed_category_rules(session: Session) -> FixedCategoryRules:
     try:
         expected = load_fixed_category_seed()
     except (OSError, FixedCategoryCsvError):
-        raise FixedCategoryClassificationError("fixed category CSV could not be loaded") from None
+        raise FixedCategoryClassificationError(
+            "fixed category CSV could not be loaded"
+        ) from None
     categories = repository.list_fixed_categories(session)
     keywords = repository.list_fixed_category_keywords(session)
     if not categories or not keywords:
-        raise FixedCategoryClassificationError("fixed category definitions are not ready")
-    actual_categories = {(item.slug, item.name, item.display_order) for item in categories}
+        raise FixedCategoryClassificationError(
+            "fixed category definitions are not ready",
+        )
+    actual_categories = {
+        (item.slug, item.name, item.display_order) for item in categories
+    }
     expected_categories = {
         (item.slug, item.name, item.display_order) for item in expected.categories
     }
     if actual_categories != expected_categories:
-        raise FixedCategoryClassificationError("fixed category definitions do not match bundled CSV")
+        raise FixedCategoryClassificationError(
+            "fixed category definitions do not match bundled CSV"
+        )
     slugs_by_id = {item.id: item.slug for item in categories}
     actual_keywords = {
         (slugs_by_id.get(item.fixed_category_id), item.keyword) for item in keywords
     }
     if actual_keywords != set(expected.keywords):
-        raise FixedCategoryClassificationError("fixed category definitions do not match bundled CSV")
-    return prepare_fixed_category_rules((item.fixed_category_id, item.keyword) for item in keywords)
+        raise FixedCategoryClassificationError(
+            "fixed category definitions do not match bundled CSV"
+        )
+    return prepare_fixed_category_rules(
+        (item.fixed_category_id, item.keyword) for item in keywords
+    )
 
 
-def prepare_fixed_category_rules(values: Iterable[tuple[int, str]]) -> FixedCategoryRules:
+def prepare_fixed_category_rules(
+    values: Iterable[tuple[int, str]]
+) -> FixedCategoryRules:
     """検証済みのカテゴリID・キーワードから、分類専用の正規化値を準備
 
     Args:
