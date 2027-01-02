@@ -620,7 +620,7 @@ READMEと構成図に分割後の構成を反映できるよう、Phase 9の仕�
 
 ### 再監査と依存の更新
 
-- [ ] 1 [全件を再監査し、初回との差異を説明できることを確認して継続監査の方法を決める](dependency-security.md#1-全件の再監査と継続手順)
+- [x] 1 [全件を再監査し、初回との差異を説明できることを確認して継続監査の方法を決める](dependency-security.md#1-全件の再監査と継続手順)（[再監査記録](dependency-security-audit.md)）
 - [ ] 2 [依存の再解決前にpnpmを更新し、手元の版のずれと証明書の信頼状態を確認する](dependency-security.md#2-pnpmとローカル環境)
 - [ ] 3 [FastAPIと関連依存を見直し、APIの入力処理と応答を検証する](dependency-security.md#3-fastapi)
 - [ ] 4 [次の全月保存前にSoup Sieveの更新による記事の抽出・保存への影響を確認する](dependency-security.md#4-soup-sieve)
